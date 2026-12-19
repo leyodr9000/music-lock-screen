@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
+import androidx.compose.ui.res.stringResource
 import com.os4.musiccover.R
 import com.os4.musiccover.ui.component.effect.BgEffectBackground
 import com.os4.musiccover.ui.util.isInDarkTheme
@@ -272,7 +273,7 @@ fun WelcomeScreen(
                     .fillMaxWidth()
             ) {
                 Text(
-                    text = "HyperMusicCover",
+                    text = stringResource(R.string.app_name),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = TitleGap)

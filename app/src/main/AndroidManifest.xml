@@ -18,6 +18,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
+        <package android:name="io.github.proify.lyricon" />
         <!-- 指纹快捷功能's app picker: the launchable apps, with their names and icons. -->
         <package android:name="com.android.systemui" />
         <intent>

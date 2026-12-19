@@ -1,0 +1,637 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class)
+package com.os4.musiccover.ui.expressive
+
+import android.app.Activity
+import android.content.SharedPreferences
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource as str
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import com.os4.musiccover.R
+import com.os4.musiccover.app.LsposedService
+import com.os4.musiccover.app.ModuleBridge
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import kotlin.math.*
+
+internal data class LockOptions(
+    val enabled: Boolean = true, val cover: Boolean = true, val style: Int = 0,
+    val bias: Float = .34f, val clock: Boolean = true, val lyrics: Boolean = true,
+    val keep: Boolean = true, val translate: Boolean = true, val online: Boolean = false,
+    val gap: Int = 22, val seconds: Int = 0, val sweep: Boolean = true,
+    val align: Int = 0, val size: Float = 25f, val neighborSize: Float = surroundingDefault(size),
+) {
+    fun resetDisplay() = LockOptions(enabled = enabled, online = online)
+
+    fun write(prefs: SharedPreferences, remote: Boolean) = prefs.edit()
+        .putBoolean(if (remote) "enabled" else "lock_enabled", enabled)
+        .putBoolean(if (remote) "online" else "lock_online", online)
+        .putBoolean("cover", cover).putInt("style", style).putFloat("bias", bias)
+        .putBoolean("lyrics", lyrics).putBoolean("translation", translate)
+        .putBoolean("lyric_clock", clock).putBoolean("lyric_keep", keep)
+        .putInt("lyric_gap", gap).putInt("lyric_seconds", seconds).putBoolean("lyric_sweep", sweep)
+        .putFloat("neighbor_size", neighborSize)
+        .putInt("align", align).putFloat("size", size)
+        .remove(if (remote) "demo" else "lock_demo")
+
+    companion object {
+        private fun surroundingDefault(size: Float) = (size * .87f).roundToInt().toFloat()
+
+        fun load(p: SharedPreferences): LockOptions {
+            val current = p.getFloat("size", 25f).coerceIn(18f, 36f)
+            return LockOptions(
+                enabled = p.getBoolean("lock_enabled", true),
+                cover = p.getBoolean("cover", true), style = p.getInt("style", 0).coerceIn(0, 2),
+                bias = p.getFloat("bias", .34f).coerceIn(0f, 1f), clock = p.getBoolean("lyric_clock", true),
+                lyrics = p.getBoolean("lyrics", true), keep = p.getBoolean("lyric_keep", true),
+                translate = p.getBoolean("translation", true), online = p.getBoolean("lock_online", false),
+                gap = p.getInt("lyric_gap", 22).coerceIn(4, 48),
+                seconds = p.getInt("lyric_seconds", 0).takeIf { it in holdTimes } ?: 0,
+                sweep = p.getBoolean("lyric_sweep", true),
+                align = p.getInt("align", 0).coerceIn(0, 2), size = current,
+                neighborSize = p.getFloat("neighbor_size", surroundingDefault(current)).coerceIn(14f, 36f)
+            )
+        }
+    }
+}
+
+private enum class Sheet { COVER, HOLD, THEME, HELP, RESET, NETWORK, RESTART }
+private enum class Sync { WAITING, SAVING, SAVED, FAILED }
+
+@Composable
+internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) -> Unit, onReady: (Color) -> Unit) {
+    val context = LocalContext.current
+    // Retain display preferences from earlier builds.
+    val prefs = remember { context.getSharedPreferences("studio_preview", 0) }
+    var options by remember { mutableStateOf(LockOptions.load(prefs)) }
+    fun edit(next: LockOptions) {
+        if (options == next) return
+        options = next
+        next.write(prefs, remote = false).apply()
+    }
+    var dynamic by remember { mutableStateOf(prefs.getBoolean("dynamic", true)) }
+    var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
+    val themeIndex = when (mode) {
+        ColorSchemeMode.Light, ColorSchemeMode.MonetLight -> 1
+        ColorSchemeMode.Dark, ColorSchemeMode.MonetDark -> 2
+        else -> 0
+    }
+    val dark = if (themeIndex == 0) isSystemInDarkTheme() else themeIndex == 2
+    val colors = remember(dynamic, dark, androidx.compose.ui.platform.LocalConfiguration.current) {
+        when {
+            dynamic && dark -> dynamicDarkColorScheme(context)
+            dynamic -> dynamicLightColorScheme(context)
+            dark -> darkColorScheme()
+            else -> expressiveLightColorScheme()
+        }
+    }
+    val window = (LocalView.current.context as? Activity)?.window
+    LaunchedEffect(colors, mode) {
+        window?.let {
+            WindowCompat.getInsetsController(it, it.decorView).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+        onReady(colors.surface)
+    }
+    val service by LsposedService.service.collectAsState()
+    var retry by remember { mutableIntStateOf(0) }
+    var sync by remember { mutableStateOf(Sync.WAITING) }
+    LaunchedEffect(service, options, retry) {
+        val current = service
+        if (current == null) {
+            sync = Sync.WAITING
+            return@LaunchedEffect
+        }
+        val snapshot = options
+        sync = Sync.SAVING
+        val written = withContext(Dispatchers.IO) {
+            runCatching { snapshot.write(current.getRemotePreferences("pixel_lock"), remote = true).commit() }
+                .getOrDefault(false)
+        }
+        sync = if (written) Sync.SAVED else Sync.FAILED
+    }
+
+    MaterialExpressiveTheme(colorScheme = colors) {
+        val scroll = rememberScrollState()
+        var format by rememberSaveable { mutableStateOf(false) }
+        BackHandler(enabled = format) { format = false }
+        var about by rememberSaveable { mutableStateOf(false) }
+        if (about) {
+            ProjectAbout { about = false }
+            return@MaterialExpressiveTheme
+        }
+        val snackbar = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+        var restarting by remember { mutableStateOf(false) }
+        AnimatedContent(format, Modifier.fillMaxSize(), label = "lyric style navigation",
+            transitionSpec = {
+                val sign = if (targetState) 1 else -1
+                (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it * sign / 5 } +
+                    fadeIn(tween(210, 80))) togetherWith
+                    (slideOutHorizontally(tween(300)) { -it * sign / 6 } + fadeOut(tween(120)))
+            }) { showStyle ->
+            if (showStyle) {
+                LyricStylePage(options, ::edit, sync, { retry++ }) { format = false }
+            } else {
+                Scaffold(containerColor = colors.surface, snackbarHost = { SnackbarHost(snackbar) }, topBar = {
+                    Surface(color = if (scroll.value > 2) colors.surfaceContainer else colors.surface) {
+                        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Horizontal + WindowInsetsSides.Top)).padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(str(R.string.app_name), Modifier.weight(1f).padding(start = 4.dp).semantics { heading() },
+                                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                            IconButton(onClick = { sheet = Sheet.THEME }) {
+                                Icon(Icons.Rounded.Palette, str(R.string.music_appearance))
+                            }
+                            IconButton(onClick = { sheet = Sheet.HELP }) {
+                                Icon(Icons.AutoMirrored.Rounded.HelpOutline, str(R.string.music_help))
+                            }
+                            Box {
+                                var expanded by remember { mutableStateOf(false) }
+                                IconButton(onClick = { expanded = true }) {
+                                    Icon(Icons.Rounded.MoreVert, str(R.string.music_more))
+                                }
+                                DropdownMenu(expanded, { expanded = false }, shape = RoundedCornerShape(22.dp)) {
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.RestartAlt, null) },
+                                        text = { Text(str(R.string.music_restart)) },
+                                        enabled = !restarting && sync != Sync.SAVING,
+                                        onClick = { expanded = false; sheet = Sheet.RESTART })
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.Info, null) },
+                                        text = { Text(str(R.string.music_about, str(R.string.app_name))) },
+                                        onClick = { expanded = false; about = true })
+                                }
+                            }
+                        }
+                    }
+                }) { insets ->
+                    Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
+                        Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().verticalScroll(scroll)
+                            .padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 28.dp)) {
+                            val s = options
+                            Master(s.enabled, sync) { edit(s.copy(enabled = it)) }
+                            if (sync == Sync.FAILED) TextButton(onClick = { retry++ }) {
+                                Icon(Icons.Rounded.Refresh, null)
+                                Text(str(R.string.music_retry))
+                            }
+                            if (!s.enabled || ((!s.cover || s.style == 2) && !s.lyrics)) {
+                                Text(str(if (!s.enabled) R.string.music_edit else R.string.music_none),
+                                    Modifier.padding(start = 12.dp, top = 10.dp), color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium)
+                            }
+                            Section(R.string.cover_clock_section)
+                            SettingsCluster {
+                                LinkRow(R.string.music_album, Icons.Rounded.Album,
+                                    value = str(if (s.cover) coverLabels[s.style] else R.string.music_off)) {
+                                    sheet = Sheet.COVER
+                                }
+                                Setting(R.string.music_clock, Icons.Rounded.Schedule, s.clock) {
+                                    edit(s.copy(clock = it))
+                                }
+                            }
+                            Section(R.string.lyrics_section)
+                            SettingsCluster {
+                                Setting(R.string.music_words, Icons.Rounded.Lyrics, s.lyrics) { edit(s.copy(lyrics = it)) }
+                                AnimatedVisibility(s.lyrics) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        LinkRow(R.string.music_format, Icons.Rounded.FormatSize,
+                                            detail = str(R.string.music_format_summary, str(alignLabels[s.align]),
+                                                s.size.roundToInt(), s.neighborSize.roundToInt(), s.gap)) {
+                                            format = true
+                                        }
+                                        Setting(R.string.music_sweep, Icons.Rounded.GraphicEq, s.sweep) {
+                                            edit(s.copy(sweep = it))
+                                        }
+                                        Setting(R.string.lyrics_trans, Icons.Rounded.Translate, s.translate) {
+                                            edit(s.copy(translate = it))
+                                        }
+                                        LinkRow(R.string.music_hold_short, Icons.Rounded.LightMode,
+                                            value = if (s.keep) holdLabel(s.seconds) else str(R.string.music_off)) {
+                                            sheet = Sheet.HOLD
+                                        }
+                                        Setting(R.string.music_online, Icons.Rounded.CloudDownload, s.online, R.string.music_online_hint) {
+                                            if (it) sheet = Sheet.NETWORK else edit(s.copy(online = false))
+                                        }
+                                    }
+                                }
+                            }
+                            TextButton(onClick = { sheet = Sheet.RESET }, modifier = Modifier.align(Alignment.CenterHorizontally)
+                                .padding(top = 14.dp)) {
+                                Icon(Icons.Rounded.Restore, null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(str(R.string.music_reset))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        fun dismiss() { sheet = null }
+        when (sheet) {
+            Sheet.COVER -> OptionsSheet(R.string.music_album, ::dismiss) {
+                val s = options
+                Group { Setting(R.string.music_cover, Icons.Rounded.Album, s.cover) { edit(s.copy(cover = it)) } }
+                AnimatedVisibility(s.cover) {
+                    Column(Modifier.padding(top = 18.dp)) {
+                        Choices(coverLabels, s.style,
+                            listOf(Icons.Rounded.Fullscreen, Icons.Rounded.CropSquare, Icons.Rounded.Wallpaper)) {
+                            edit(s.copy(style = it))
+                        }
+                        AnimatedVisibility(s.style == 0) {
+                            Adjust(R.string.cover_bias, s.bias, 0f..1f, true) { edit(s.copy(bias = it)) }
+                        }
+                    }
+                }
+            }
+            Sheet.HOLD -> OptionsSheet(R.string.music_hold_short, ::dismiss) {
+                val s = options
+                Group {
+                    Setting(R.string.music_hold, Icons.Rounded.LightMode, s.keep, R.string.music_hold_hint) {
+                        edit(s.copy(keep = it))
+                    }
+                }
+                AnimatedVisibility(s.keep) {
+                    HoldDuration(s.seconds) { edit(s.copy(seconds = it)) }
+                }
+            }
+            Sheet.THEME -> OptionsSheet(R.string.music_appearance, ::dismiss) {
+                Choices(listOf(R.string.music_theme_auto, R.string.theme_light, R.string.theme_dark), themeIndex,
+                    listOf(Icons.Rounded.BrightnessAuto, Icons.Rounded.LightMode, Icons.Rounded.DarkMode)) {
+                    changeMode(listOf(ColorSchemeMode.System, ColorSchemeMode.Light, ColorSchemeMode.Dark)[it])
+                }
+                Spacer(Modifier.height(16.dp))
+                Group {
+                    Setting(R.string.music_dynamic, Icons.Rounded.Palette, dynamic) {
+                        dynamic = it
+                        prefs.edit().putBoolean("dynamic", it).apply()
+                    }
+                }
+            }
+            Sheet.HELP -> AlertDialog(onDismissRequest = ::dismiss,
+                icon = { Icon(Icons.Rounded.Lock, null) }, title = { Text(str(R.string.music_help)) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(str(R.string.music_provider_title), style = MaterialTheme.typography.titleMedium, color = colors.primary)
+                        Text(str(R.string.music_provider))
+                        Text(str(R.string.music_usage), style = MaterialTheme.typography.titleMedium, color = colors.primary)
+                        Text(str(R.string.music_guide))
+                    }
+                },
+                confirmButton = { TextButton(onClick = ::dismiss) { Text(str(R.string.music_done)) } })
+            Sheet.RESTART -> AlertDialog(onDismissRequest = ::dismiss,
+                icon = { Icon(Icons.Rounded.RestartAlt, null) },
+                title = { Text(str(R.string.music_restart_title)) },
+                text = { Text(str(R.string.music_restart_body)) },
+                confirmButton = {
+                    Button(enabled = !restarting, onClick = {
+                        dismiss()
+                        restarting = true
+                        scope.launch {
+                            val ok = try {
+                                withContext(Dispatchers.IO) { ModuleBridge.restartSystemUi() }
+                            } finally {
+                                restarting = false
+                            }
+                            if (!ok) snackbar.showSnackbar(context.getString(R.string.music_restart_failed))
+                        }
+                    }) { Text(str(R.string.music_restart_action)) }
+                },
+                dismissButton = { TextButton(onClick = ::dismiss) { Text(str(R.string.rules_cancel)) } })
+            Sheet.NETWORK, Sheet.RESET -> {
+                val network = sheet == Sheet.NETWORK
+                AlertDialog(onDismissRequest = ::dismiss,
+                    icon = { Icon(if (network) Icons.Rounded.CloudDownload else Icons.Rounded.Restore, null) },
+                    title = { Text(str(if (network) R.string.music_consent else R.string.music_reset_title)) },
+                    text = { Text(str(if (network) R.string.music_privacy else R.string.music_reset_text)) },
+                    confirmButton = {
+                        Button(onClick = {
+                            edit(if (network) options.copy(online = true) else options.resetDisplay())
+                            dismiss()
+                        }) { Text(str(if (network) R.string.music_allow else R.string.music_reset_ok)) }
+                    },
+                    dismissButton = { TextButton(onClick = ::dismiss) { Text(str(R.string.rules_cancel)) } })
+            }
+            null -> Unit
+        }
+    }
+}
+
+@Composable
+private fun Master(enabled: Boolean, sync: Sync, update: (Boolean) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (enabled) c.primaryContainer else c.surfaceContainerHigh)
+    val fg by animateColorAsState(if (enabled) c.onPrimaryContainer else c.onSurfaceVariant)
+    val twist by animateFloatAsState(if (enabled) 0f else -42f,
+        MaterialTheme.motionScheme.defaultSpatialSpec(), label = "logo rotation")
+    val label = str(R.string.music_master)
+    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(32.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 108.dp)
+            .semantics { contentDescription = label }
+            .toggleable(enabled, role = Role.Switch, onValueChange = update)
+            .padding(start = 15.dp, end = 17.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val accent by animateColorAsState(if (enabled) c.primary else c.outline)
+            // The adaptive mask includes extra space around the symbol for launcher motion.
+            Icon(painterResource(R.drawable.ic_launcher_monochrome), null,
+                Modifier.size(68.dp).rotate(twist).scale(1.78f), tint = accent)
+            Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
+                Text(str(if (enabled) R.string.music_on else R.string.music_off),
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(3.dp))
+                Text(str(when (sync) {
+                    Sync.WAITING -> R.string.music_wait
+                    Sync.SAVING -> R.string.music_saving
+                    Sync.SAVED -> R.string.music_synced
+                    Sync.FAILED -> R.string.music_failed
+                }), style = MaterialTheme.typography.bodySmall,
+                    color = if (sync == Sync.FAILED) c.error else fg)
+            }
+            Switch(enabled, null, thumbContent = if (enabled) {
+                { Icon(Icons.Rounded.Check, null, Modifier.size(17.dp)) }
+            } else null)
+        }
+    }
+}
+
+@Composable internal fun Section(label: Int) {
+    Text(str(label), Modifier.padding(start = 12.dp, top = 21.dp, bottom = 9.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable internal fun Group(content: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(26.dp)) { Column(content = content) }
+}
+
+@Composable internal fun Rule() {
+    HorizontalDivider(Modifier.padding(start = 62.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(.65f))
+}
+
+private val coverLabels = listOf(R.string.music_full, R.string.music_square, R.string.music_wall)
+private val alignLabels = listOf(R.string.lyrics_align_left, R.string.lyrics_align_center, R.string.lyrics_align_right)
+
+@Composable private fun SettingsCluster(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)),
+        verticalArrangement = Arrangement.spacedBy(3.dp), content = content)
+}
+
+@Composable private fun Setting(id: Int, icon: ImageVector, checked: Boolean, detail: Int? = null,
+                                update: (Boolean) -> Unit) {
+    StudioRow(id, icon, detail?.let { str(it) }, checked, { update(!checked) }) {
+        Switch(checked, null)
+    }
+}
+
+@Composable private fun LinkRow(id: Int, icon: ImageVector, detail: String? = null,
+                                value: String? = null, open: () -> Unit) {
+    StudioRow(id, icon, detail, null, open) {
+        if (value != null) {
+            Text(value, Modifier.widthIn(max = 122.dp), style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.End)
+            Spacer(Modifier.width(6.dp))
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable private fun StudioRow(id: Int, icon: ImageVector, detail: String?, checked: Boolean?,
+                                   click: () -> Unit, trailing: @Composable RowScope.() -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val curve by animateDpAsState(if (pressed) 30.dp else 6.dp,
+        MaterialTheme.motionScheme.fastSpatialSpec(), label = "row press")
+    val bg by animateColorAsState(if (pressed) c.secondaryContainer else c.surfaceContainer)
+    val ink by animateColorAsState(if (checked == false) c.onSurfaceVariant else c.primary)
+    val behavior = if (checked == null) Modifier.clickable(interactionSource = source,
+        indication = LocalIndication.current, role = Role.Button, onClick = click)
+    else Modifier.toggleable(checked, interactionSource = source, indication = LocalIndication.current,
+        role = Role.Switch) { click() }
+    Row(Modifier.fillMaxWidth().heightIn(min = if (detail == null) 60.dp else 72.dp)
+        .clip(RoundedCornerShape(curve.coerceAtLeast(0.dp))).background(bg).then(behavior)
+        .padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = ink, modifier = Modifier.size(24.dp))
+        Column(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp)) {
+            Text(str(id), style = MaterialTheme.typography.titleMedium, color = c.onSurface)
+            if (detail != null) Text(detail, Modifier.padding(top = 2.dp),
+                style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+        }
+        trailing()
+    }
+}
+
+@Composable private fun OptionsSheet(title: Int, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = state,
+        containerColor = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Text(str(title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 18.dp).semantics { heading() })
+            content()
+            Button(onClick = {
+                scope.launch {
+                    state.hide()
+                    if (!state.isVisible) dismiss()
+                }
+            }, modifier = Modifier.fillMaxWidth().padding(top = 20.dp).heightIn(min = 50.dp)) {
+                Text(str(R.string.music_done))
+            }
+        }
+    }
+}
+
+@Composable private fun LyricStylePage(s: LockOptions, edit: (LockOptions) -> Unit, sync: Sync,
+                                       retry: () -> Unit, back: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Scaffold(containerColor = colors.surface, topBar = {
+        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = back) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, str(R.string.music_back))
+            }
+            Text(str(R.string.music_format), Modifier.weight(1f).padding(horizontal = 8.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (sync == Sync.FAILED) TextButton(onClick = retry) { Text(str(R.string.music_retry)) }
+        }
+    }) { insets ->
+        Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
+                Section(R.string.lyrics_align)
+                Choices(alignLabels, s.align, listOf(Icons.AutoMirrored.Rounded.FormatAlignLeft, Icons.Rounded.FormatAlignCenter,
+                    Icons.AutoMirrored.Rounded.FormatAlignRight)) { edit(s.copy(align = it)) }
+                Section(R.string.music_type_section)
+                SettingsCluster {
+                    SliderRow(R.string.music_size, s.size, 18f..36f) { edit(s.copy(size = it)) }
+                    SliderRow(R.string.music_neighbor_size, s.neighborSize, 14f..36f) { edit(s.copy(neighborSize = it)) }
+                    SliderRow(R.string.music_gap, s.gap.toFloat(), 4f..48f, "dp") {
+                        edit(s.copy(gap = it.roundToInt()))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun SliderRow(id: Int, value: Float, range: ClosedFloatingPointRange<Float>,
+                                   unit: String = "sp", change: (Float) -> Unit) {
+    Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Box(Modifier.padding(horizontal = 18.dp).padding(bottom = 10.dp)) {
+            Adjust(id, value, range, false, unit, change)
+        }
+    }
+}
+
+@Composable private fun Choices(labels: List<Int>, selected: Int, icons: List<ImageVector>, choose: (Int) -> Unit) {
+    val names = labels.map { str(it) }
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = MaterialTheme.typography.labelLarge
+    val widest = names.maxOf { measurer.measure(it, style, softWrap = false).size.width }
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        // Account for the leading icon, its gap and padding before choosing a single row.
+        val required = (with(density) { widest.toDp() } + 36.dp) * names.size + 4.dp * (names.size - 1)
+        if (maxWidth < required) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                names.forEachIndexed { i, name ->
+                    Choice(Modifier.fillMaxWidth(), name, icons[i], i == selected, i == 0, i == names.lastIndex,
+                        vertical = true) { choose(i) }
+                }
+            }
+        } else {
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                names.forEachIndexed { i, name ->
+                    Choice(Modifier.weight(1f).fillMaxHeight(), name, icons[i], i == selected, i == 0,
+                        i == names.lastIndex, vertical = false) { choose(i) }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun Choice(modifier: Modifier, name: String, icon: ImageVector, active: Boolean,
+                               first: Boolean, last: Boolean, vertical: Boolean, choose: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val corner by animateDpAsState(if (active) 28.dp else 7.dp,
+        MaterialTheme.motionScheme.fastSpatialSpec(), label = "choice corner")
+    val tint by animateColorAsState(if (active) c.primary else c.surfaceContainerHighest)
+    val ink by animateColorAsState(if (active) c.onPrimary else c.onSurfaceVariant)
+    val start = if (first) 28.dp else corner
+    val end = if (last) 28.dp else corner
+    val shape = if (vertical) RoundedCornerShape(start, start, end, end)
+        else RoundedCornerShape(start, end, end, start)
+    Row(modifier.heightIn(min = 48.dp).clip(shape).background(tint)
+        .selectable(active, role = Role.RadioButton, onClick = choose)
+        .padding(horizontal = 5.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (active) Icons.Rounded.Check else icon, null, Modifier.size(19.dp), tint = ink)
+        Spacer(Modifier.width(5.dp))
+        Text(name, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, color = ink)
+    }
+}
+
+private val holdTimes = listOf(15, 30, 60, 120, 300, 600, 1800, 0)
+
+@Composable private fun holdLabel(seconds: Int) = when {
+    seconds == 0 -> str(R.string.music_unlimited)
+    seconds < 60 -> str(R.string.music_seconds, seconds)
+    else -> str(R.string.music_minutes, seconds / 60)
+}
+
+@Composable private fun HoldDuration(seconds: Int, select: (Int) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Section(R.string.music_duration)
+        holdTimes.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                pair.forEach { time ->
+                    val selected = seconds == time
+                    val radius by animateDpAsState(if (selected) 28.dp else 14.dp,
+                        MaterialTheme.motionScheme.fastSpatialSpec(), label = "duration shape")
+                    val bg by animateColorAsState(if (selected) colors.primary else colors.surfaceContainerHigh)
+                    val ink by animateColorAsState(if (selected) colors.onPrimary else colors.onSurface)
+                    Row(Modifier.weight(1f).fillMaxHeight().heightIn(min = 50.dp)
+                        .clip(RoundedCornerShape(radius)).background(bg)
+                        .selectable(selected, role = Role.RadioButton) { select(time) }
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        if (selected) {
+                            Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = ink)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(holdLabel(time), color = ink, style = MaterialTheme.typography.labelLarge,
+                            textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun Adjust(id: Int, value: Float, range: ClosedFloatingPointRange<Float>,
+                              percent: Boolean, unit: String = "sp", change: (Float) -> Unit) {
+    var drag by remember(value) { mutableStateOf<Float?>(null) }
+    val shown = drag ?: value
+    val title = str(id)
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f).padding(start = 2.dp), style = MaterialTheme.typography.titleMedium)
+            Surface(color = c.secondaryContainer, contentColor = c.onSecondaryContainer, shape = CircleShape) {
+                Text(if (percent) "${(shown * 100).roundToInt()}%" else "${shown.roundToInt()} $unit",
+                    Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+        Slider(value = shown, onValueChange = { drag = if (percent) it else it.roundToInt().toFloat() },
+            valueRange = range, steps = if (percent) 0 else (range.endInclusive - range.start).roundToInt() - 1,
+            modifier = Modifier.semantics { contentDescription = title },
+            onValueChangeFinished = { drag?.let(change); drag = null })
+    }
+}

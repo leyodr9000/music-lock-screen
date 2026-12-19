@@ -1,0 +1,28 @@
+package com.os4.musiccover.ui.expressive
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class LockOptionsTest {
+    @Test fun freshInstallKeepsNetworkingOff() {
+        assertFalse(LockOptions().online)
+        assertTrue(LockOptions().clock)
+        assertTrue(LockOptions().sweep)
+        assertEquals(22, LockOptions().gap)
+        assertEquals(0, LockOptions().seconds)
+    }
+    @Test fun oldSizeSeedsBothSlidersAndTheyThenChangeIndependently() {
+        val previous = LockOptions(size = 30f)
+        assertEquals(26f, previous.neighborSize, 0f)
+        assertEquals(26f, previous.copy(size = 18f).neighborSize, 0f)
+        assertEquals(30f, previous.copy(neighborSize = 36f).size, 0f)
+        assertEquals(22f, previous.resetDisplay().neighborSize, 0f)
+    }
+    @Test fun displayResetPreservesMasterAndConsent() {
+        for (enabled in listOf(true,false)) for (network in listOf(true,false)) {
+            val altered = LockOptions(enabled = enabled, online = network, keep = false, gap = 48, seconds = 120, sweep = false,
+                cover = false, lyrics = false, clock = false, size = 36f, align = 2, style = 1)
+            assertEquals(LockOptions(enabled = enabled, online = network), altered.resetDisplay())
+        }
+    }
+}

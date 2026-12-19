@@ -44,3 +44,4 @@
 -keep class kotlin.** { *; }
 
 -repackageclasses
+-keep class com.os4.musiccover.pixel.PixelEntry { *; }

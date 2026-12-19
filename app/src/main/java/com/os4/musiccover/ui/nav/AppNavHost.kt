@@ -15,7 +15,6 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
-import com.os4.musiccover.MainScreen
 import com.os4.musiccover.app.AppPicker
 import com.os4.musiccover.app.FpQuickPage
 import com.os4.musiccover.app.MiniPlayerPage

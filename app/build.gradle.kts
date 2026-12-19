@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.net.URI
 
 plugins {
     alias(libs.plugins.android.application)
@@ -20,7 +21,30 @@ fun signingValue(key: String, env: String): String? =
 
 val releaseStorePath = signingValue("storeFile", "SIGNING_STORE_FILE")
 
+// Chinese is the unqualified fallback. Also declare it explicitly so a secondary
+// English locale does not win on devices configured for zh-Hans-CN, en-GB.
+val chineseResources = tasks.register<Sync>("generateChineseResources") {
+    from("src/main/res/values") {
+        include("strings.xml", "studio.xml")
+        into("values-zh")
+    }
+    into(layout.buildDirectory.dir("generated/res/chinese"))
+}
+
+// This target never loads the vendor pickup plugin or its bundled brand assets.
+val pixelAssets = tasks.register<Sync>("preparePixelAssets") {
+    from("src/main/assets") { exclude("coloros/**") }
+    from(rootProject.projectDir) { include("LICENSE", "NOTICE"); into("licenses") }
+    into(layout.buildDirectory.dir("generated/pixelAssets"))
+}
+
+val pixelSourceUrl = providers.gradleProperty("pixelSourceUrl").orNull.orEmpty().trim()
+require(pixelSourceUrl.isEmpty() || (pixelSourceUrl.startsWith("https://") &&
+        !URI.create(pixelSourceUrl).host.isNullOrEmpty())) { "Use an HTTPS source URL" }
+
 android {
+    sourceSets.getByName("main").assets.setSrcDirs(listOf(layout.buildDirectory.dir("generated/pixelAssets").get().asFile))
+    sourceSets.getByName("main").res.directories.add(layout.buildDirectory.dir("generated/res/chinese").get().asFile.absolutePath)
     namespace = "com.os4.musiccover"
     compileSdk = 37
     // miuix 0.9.5's AAR metadata requires 37.2; the app's target stays 37.
@@ -33,6 +57,7 @@ android {
         // SystemUI. The Java package and the probe broadcast actions stay com.os4.musiccover:
         // nothing user-visible hangs off them, and every documented adb command does.
         applicationId = "com.github.zyl6932.HyperMusicCover"
+        buildConfigField("String", "PIXEL_SOURCE_URL", "\"$pixelSourceUrl\"")
         minSdk = 35
         targetSdk = 37
         // CI stamps builds so every one is distinguishable in LSPosed and in the About page:
@@ -83,9 +108,6 @@ android {
     // uncompressed - carries all of them.
     androidResources {
         localeFilters += listOf("zh", "en")
-        // assets/coloros/pcr_plugin.apk is copied back out whole when the pickup recognizer is
-        // loaded. Deflating it would only be undone; storing it keeps that copy a straight read.
-        noCompress += "apk"
     }
 
     // Library licence texts, version markers and Kotlin's reflection metadata: nothing at runtime
@@ -128,6 +150,8 @@ android {
 // straight out of the APK, but this APK is downloaded from GitHub by hand and by the
 // self-updater, and stored dex is half its size. LSPosed reads the module's dex into memory
 // either way, so SystemUI does not care. Release only: debug keeps the fast install path.
+tasks.named("preBuild") { dependsOn(chineseResources, pixelAssets) }
+
 androidComponents {
     onVariants(selector().withBuildType("release")) {
         it.packaging.dex.useLegacyPackaging.set(true)
@@ -163,6 +187,7 @@ dependencies {
     implementation(libs.androidx.webkit)
 
     implementation(platform(libs.androidx.compose.bom))
+    implementation("androidx.compose.material3:material3")
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)

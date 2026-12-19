@@ -31,19 +31,14 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
  *
  * Every row opens the project it names, so every entry has to have somewhere to go.
  */
-private data class Credit(
+internal data class Credit(
     val name: String,
     val summary: String,
     val url: String,
 )
 
 @Composable
-fun CreditsPageContent(
-    onBack: () -> Unit,
-    isBlurEnabled: Boolean = true,
-) {
-    val uriHandler = LocalUriHandler.current
-
+internal fun upstreamCredits(): List<Pair<Int, List<Credit>>> {
     val uiCredits = listOf(
         Credit(
             "HyperNavBar",
@@ -168,7 +163,7 @@ fun CreditsPageContent(
     )
 
     // This group leads, so the first name on the page is InstallerX Revived.
-    val groups = remember(uiCredits, lyricCredits, toolCredits, pickupCredits) {
+    return remember(uiCredits, lyricCredits, toolCredits, pickupCredits) {
         listOf(
             R.string.credits_group_tools to toolCredits,
             R.string.credits_group_ui to uiCredits,
@@ -176,7 +171,16 @@ fun CreditsPageContent(
             R.string.credits_group_pickup to pickupCredits,
         )
     }
+}
 
+@Composable
+fun CreditsPageContent(
+    onBack: () -> Unit,
+    isBlurEnabled: Boolean = true,
+) {
+    val uriHandler = LocalUriHandler.current
+
+    val groups = upstreamCredits()
     PageScaffold(
         title = stringResource(R.string.about_credits),
         isBlurEnabled = isBlurEnabled,

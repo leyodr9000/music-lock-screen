@@ -34,7 +34,7 @@ public final class Xp {
     /** Set once, from the module entry point, before any hook can run. */
     private static volatile XposedInterface sApi;
 
-    static void attach(XposedInterface api) {
+    public static void attach(XposedInterface api) {
         sApi = api;
         if (!sLevelAsked) readLevel(api);
     }

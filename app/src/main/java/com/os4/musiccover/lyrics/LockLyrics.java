@@ -992,6 +992,7 @@ public final class LockLyrics {
      */
     /** A payload fetched by reference has come back (LyricSource.byRef). */
     static void onSessionPayload() {
+        if (PixelLyrics.onPayload()) return;
         rereadIfNewPayload(sKey, sController);
     }
 
@@ -1069,6 +1070,7 @@ public final class LockLyrics {
      * file, or either bridge: a re-run would only find that again.
      */
     static void onProviderLyrics() {
+        if (PixelLyrics.onPayload()) return;
         Main.main().post(() -> {
             if (!Settings.LYRICS.on() || sDemo || sKey.isEmpty() || sController == null) return;
             if (!sLines.isEmpty() && (sSource == LyricSource.SRC_LYRIC_INFO
