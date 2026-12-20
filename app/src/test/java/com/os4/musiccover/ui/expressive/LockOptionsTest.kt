@@ -18,6 +18,13 @@ class LockOptionsTest {
         assertEquals(30f, previous.copy(neighborSize = 36f).size, 0f)
         assertEquals(22f, previous.resetDisplay().neighborSize, 0f)
     }
+    @Test fun notificationModeDefaultsToHalfAndResetsWithDisplay() {
+        assertFalse(LockOptions().fullShade)
+        val full = LockOptions(fullShade = true)
+        assertTrue(full.copy(compact = false).fullShade)
+        assertFalse(full.resetDisplay().fullShade)
+    }
+
     @Test fun displayResetPreservesMasterAndConsent() {
         for (enabled in listOf(true,false)) for (network in listOf(true,false)) {
             val altered = LockOptions(enabled = enabled, online = network, keep = false, gap = 48, seconds = 120, sweep = false,

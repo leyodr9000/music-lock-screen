@@ -18,7 +18,7 @@
     <string name="music_provider_title">Lyrics providers</string>
     <string name="music_provider">If lyrics are missing or incomplete, enable a lyrics provider for your player. For NetEase Cloud Music, use the Lyricon 163-music plugin.</string>
     <string name="music_usage">Lock screen controls</string>
-    <string name="music_guide">Tap Cover to expand, then tap the artwork to toggle lyrics. Tap Collapse to return to your wallpaper.</string>
+    <string name="music_guide">Tap the artwork for lyrics. In the mini player, tap the artwork or title to expand, tap the right button to play or pause, or swipe for notifications.</string>
     <string name="music_done">Done</string>
     <string name="music_appearance">App appearance</string>
     <string name="music_dynamic">Dynamic colors</string>
@@ -27,6 +27,12 @@
     <string name="music_full">Full</string>
     <string name="music_square">Square</string>
     <string name="music_wall">Wallpaper</string>
+    <string name="music_notifications">View notifications</string>
+    <string name="music_half_shade">Half screen</string>
+    <string name="music_full_shade">Full shade</string>
+    <string name="music_half_hint">The player moves up to show notifications on the lock screen. Tap again to collapse.</string>
+    <string name="music_full_hint">Open the full notification shade. Swipe up to return to the lock screen.</string>
+    <string name="music_compact">Collapse to mini player</string>
     <string name="music_clock">Match clock to album art</string>
     <string name="music_clock_hint">Restores system colors when collapsed</string>
     <string name="music_words">Show lyrics</string>
@@ -53,8 +59,8 @@
     <string name="music_edit">You can still edit settings. They apply when enabled.</string>
     <string name="music_retry">Retry</string>
     <string name="music_about">About %1$s</string>
-    <string name="music_edition">PixelOS edition</string>
-    <string name="music_changes">Based on HyperMusicCover 06f768d. Changes include PixelOS lock screen integration, media controls, clock colors, lyrics and a redesigned settings app.</string>
+    <string name="music_edition">Pixel / PixelOS edition</string>
+    <string name="music_changes">Based on HyperMusicCover 06f768d. Changes include Pixel / PixelOS lock screen integration, media controls, clock colors, lyrics and a redesigned settings app.</string>
     <string name="music_repo">Upstream repository</string>
     <string name="music_fork">Source for this build</string>
     <string name="music_unpublished">This local build has no published source link.</string>
@@ -63,7 +69,7 @@
     <string name="music_terms">Under GNU AGPL v3, you may use, modify and redistribute this build under its terms. No warranty is provided. Third-party code retains its original licenses.</string>
     <string name="music_thanks">Contributors and acknowledgments</string>
     <string name="music_thanks_note">Includes the original project credits, including contributions specific to HyperOS.</string>
-    <string name="music_support">PixelOS integration</string>
+    <string name="music_support">Pixel / PixelOS integration</string>
     <string name="music_people">Upstream contributors</string>
     <string name="music_author">Original author</string>
     <string name="music_extra">Other projects in the upstream notices</string>
@@ -80,4 +86,16 @@
     <string name="music_hold_short">Keep awake</string>
     <string name="music_format_summary">%1$s · %2$d / %3$d sp · %4$d dp spacing</string>
     <string name="music_type_section">Size and spacing</string>
+    <string name="music_diagnostics">Diagnostics</string>
+    <string name="music_diag_hint">Unlock, lock again, then wake the screen and stay on the lock screen for 5 seconds. Copy the report before restarting System UI.</string>
+    <string name="music_diag_unavailable">No reply from System UI. Check that the module is enabled and restart its scope, then try again.</string>
+    <string name="music_diag_copy">Copy report</string>
+    <string name="provider_installed">Installed · %1$d</string>
+    <string name="provider_hint">Installed providers are listed here. Enable plugins in LSPosed and select the matching player.</string>
+    <string name="provider_empty">No lyric providers found</string>
+    <string name="provider_get">Find the plugin for your player on GitHub.</string>
+    <string name="provider_syllable">Word timing</string>
+    <string name="provider_translation">Translation</string>
+    <string name="provider_refresh">Refresh</string>
+    <string name="provider_error">Could not load lyric providers</string>
 </resources>

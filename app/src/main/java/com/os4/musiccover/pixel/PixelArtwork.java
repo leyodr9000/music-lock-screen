@@ -76,6 +76,8 @@ final class PixelArtwork extends View {
         mix=0;
     }
 
+    float lyricAmount() { return amount; }
+
     void clearTransition() {
         if (outgoing!=null) oldWash.discardDisplayList();
         outgoing=null; mix=1; direction=0;
@@ -83,8 +85,16 @@ final class PixelArtwork extends View {
 
     @Override protected void onDraw(Canvas c) {
         try {
+            if (host.credentialWash) {
+                c.drawColor(0xff182438);
+                if (blur.hasDisplayList() && c.isHardwareAccelerated()) c.drawRenderNode(blur);
+                c.drawColor(Color.argb(.27f+.23f*amount,0f,0f,0f));
+                return;
+            }
             if (!host.visible || host.motion.open<=0) return;
             float w=getWidth(),h=getHeight(),a=host.stageTop,b=host.stageBottom;
+            if (host.entry.scene==null && host.sceneContent<1 && host.sceneContent>0)
+                b=Math.max(b,host.unfoldedArtBottom);
             long now=SystemClock.elapsedRealtime();
             if (target!=host.words()) {
                 target=!target;
@@ -102,11 +112,13 @@ final class PixelArtwork extends View {
             Bitmap art=host.image;
             if (host.style!=2 && art!=null && !art.isRecycled()) {
                 background(c,art,(int)w,(int)h);
-                if (b-a>28*dp && amount<1) {
+                if (b-a>28*dp && amount<1 && host.sceneContent>0) {
                     int save=c.save();
                     float open=host.motion.open;
                     float zoom=1-.15f*(1-open)-.035f*amount-.075f*shadeFade;
-                    c.translate(0,(1-open)*18*dp);
+                    if (host.sceneContent<1)
+                        c.saveLayerAlpha(0,a-6*dp,w,b+6*dp,Math.round(255*host.sceneContent));
+                    c.translate(0,((1-open)*18-host.motion.exit*24)*dp);
                     c.scale(zoom,zoom,w/2,(a+b)/2);
                     if (outgoing!=null) cover(c,outgoing,w,a,b,1,-direction*mix);
                     cover(c,art,w,a,b,mix,direction*(1-mix));
@@ -117,12 +129,16 @@ final class PixelArtwork extends View {
                 // lyrics directly on bright wallpaper, even during the first frame.
                 c.drawColor(host.style==2 ? 0xbb080e17 : 0xff0d121b);
             }
-            if (amount>0 && b-a>54*dp && host.playback!=null) {
+            if (amount>0 && b-a>54*dp && host.playback!=null && host.sceneContent>0) {
+                int saved=c.getSaveCount();
+                if (host.sceneContent<1)
+                    c.saveLayerAlpha(0,a-6*dp,w,b+6*dp,Math.round(255*host.sceneContent));
                 if (host.hasWords()) lyrics(c,w,a,b,now);
                 else if (target) {
                     String message=host.resolver.loading() ? "正在读取歌词…" : "暂时没有歌词";
                     text(c,w,message,(a+b)/2,17*dp,.72f*amount*(1-shadeFade),false,-1);
                 }
+                c.restoreToCount(saved);
             }
         } catch(Throwable t) { host.fail(t); }
     }
@@ -160,7 +176,7 @@ final class PixelArtwork extends View {
     private void cover(Canvas c,Bitmap art,float w,float top,float bottom,float opacity,float travel) {
         float room=bottom-top;
         boolean square=host.style==1;
-        float edge=Math.min(w*(square?.85f:1f),room*(square?.96f:1.1f));
+        float edge=square ? Math.min(w*.85f,room*.96f) : w;
         float x=(w-edge)/2;
         float y=top+(room-edge)*.5f+(square?0:(host.bias-.34f)*room*.23f);
         float pad=Math.min(art.getWidth(),art.getHeight())*.5f;
@@ -180,10 +196,12 @@ final class PixelArtwork extends View {
             box.offset(travel*edge*.08f,0);
             c.drawBitmap(art,source,box,paint);
         } else {
-            c.clipRect(0,top-6*dp,w,bottom+6*dp);
+            // Fade inside the visible area even when the vertical bias crops the bitmap.
+            float start=Math.max(y,top-6*dp),end=Math.min(y+edge,bottom+6*dp);
+            c.clipRect(0,start,w,end);
             c.saveLayer(box,null);
             c.drawBitmap(art,source,box,paint);
-            fade.setShader(new LinearGradient(0,y,0,y+edge,new int[]{0,Color.BLACK,Color.BLACK,0},
+            fade.setShader(new LinearGradient(0,start,0,end,new int[]{0,Color.BLACK,Color.BLACK,0},
                 new float[]{0,.18f,.8f,1},Shader.TileMode.CLAMP));
             c.drawRect(box,fade);
         }

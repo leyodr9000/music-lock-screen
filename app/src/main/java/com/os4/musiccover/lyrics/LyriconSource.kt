@@ -237,8 +237,14 @@ object LyriconSource {
                     it.providerPackageName + " -> " + it.playerPackageName
                 }
                 val player = providerInfo?.playerPackageName
-                if (player != sPlayer) sPlayerSongs = 0
-                sPlayer = player
+                synchronized(sSongLock) {
+                    if (player != sPlayer) {
+                        sPlayerSongs = 0
+                        sSong = null
+                        sPlayer = player
+                        sSongLock.notifyAll()
+                    }
+                }
             } catch (t: Throwable) {
                 sError = t.toString()
             }
@@ -278,14 +284,34 @@ object LyriconSource {
      * than handing the track to the catalogues, which is where the bridge's copy would be lost.
      */
     @JvmStatic
+    fun status(player: String?): String = synchronized(sSongLock) {
+        val state = when {
+            sPlayer == null -> "no-provider"
+            sPlayer != player -> "other-player"
+            sSong == null -> "no-song"
+            sSong?.lyrics.isNullOrEmpty() -> "no-lines"
+            else -> "published"
+        }
+        "$sState/$state"
+    }
+
+    @JvmStatic
+    fun acceptsPlayer(player: String?, owner: String?): Boolean =
+        if (owner.isNullOrBlank()) player != "com.apple.android.music" else player == owner
+
+    @JvmStatic
     fun linesFor(track: TrackIdentity, player: String?): List<LyricLine>? {
-        var song = sSong
-        if (song == null || !isTrack(song, track)) {
+        var song = synchronized(sSongLock) {
+            if (!acceptsPlayer(player,sPlayer)) return null
+            sSong
+        }
+        if (song == null || !isTrack(song!!, track)) {
             // Only a provider that has shown it publishes; see sPlayerSongs.
             if (player != null && player == sPlayer && sPlayerSongs > 0) {
                 val until = android.os.SystemClock.uptimeMillis() + CATCH_UP_MS
                 synchronized(sSongLock) {
                     while (true) {
+                        if (player != sPlayer) return null
                         song = sSong
                         if (song != null && isTrack(song!!, track)) break
                         val left = until - android.os.SystemClock.uptimeMillis()
@@ -302,6 +328,9 @@ object LyriconSource {
                 }
                 return null
             }
+        }
+        synchronized(sSongLock) {
+            if (song !== sSong || !acceptsPlayer(player,sPlayer)) return null
         }
         val rich = song!!.lyrics
         if (rich.isNullOrEmpty()) return null

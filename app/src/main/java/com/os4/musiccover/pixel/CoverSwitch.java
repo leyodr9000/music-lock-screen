@@ -11,6 +11,8 @@ final class CoverSwitch extends View {
     private final int[] xy=new int[2];
     private boolean expanded;
     private final float dp;
+    private float compact=1;
+    private int lastBadge;
 
     CoverSwitch(PixelHost h) {
         super(h.root.getContext());
@@ -43,20 +45,36 @@ final class CoverSwitch extends View {
         if (getParent()==host.root) host.root.removeView(this);
     }
     void bind(boolean display,boolean stage) {
-        if (!display || host.nativeCard.getWidth()<258*dp) {
+        boolean scene=host.entry.scene!=null;
+        if (!display || !scene && host.nativeCard.getWidth()<258*dp) {
             if(getVisibility()!=INVISIBLE) setVisibility(INVISIBLE);
             return;
         }
         float dx=host.motion.offset;
-        float fraction=Math.abs(dx)/Math.max(1,host.nativeCard.getWidth());
+        float fraction=scene ? 0 : Math.abs(dx)/Math.max(1,host.nativeCard.getWidth());
         float opacity=(1-PixelMotion.range(fraction,.035f,.19f))*(1-PixelMotion.range(host.pull,0,.135f));
+        if (host.compactEnabled) opacity*=PixelMotion.range(host.motion.open,.58f,1);
         if (opacity<=0) { setVisibility(INVISIBLE); return; }
         setAlpha(opacity);
-        host.mediaContainer.getLocationInWindow(xy);
-        setX(xy[0]+49*dp+dx-host.mediaContainer.getTranslationX());
-        setY(xy[1]+6*dp);
-        if (stage!=expanded || getVisibility()!=VISIBLE) {
-            expanded=stage;
+        if (lastBadge!=host.dock.palette.badge) {
+            lastBadge=host.dock.palette.badge;
+            invalidate();
+        }
+        if (scene) {
+            float factor=SceneLayout.switchScale(host.root.getWidth(),dp,host.sceneSensor.left);
+            if (compact!=factor) {
+                compact=factor;
+                invalidate();
+            }
+            setX(60*dp);
+            setY(host.sceneBounds.top+host.entry.scene.applied()+6*dp);
+        } else {
+            host.mediaContainer.getLocationInWindow(xy);
+            setX(xy[0]+49*dp+dx-host.mediaContainer.getTranslationX());
+            setY(xy[1]+6*dp);
+        }
+        if ((stage || host.compactEnabled)!=expanded || getVisibility()!=VISIBLE) {
+            expanded=stage || host.compactEnabled;
             setContentDescription(expanded?"收起音乐封面":"打开音乐封面");
             setVisibility(VISIBLE);
             invalidate();
@@ -64,13 +82,17 @@ final class CoverSwitch extends View {
     }
     @Override protected void onDraw(Canvas c) {
         c.scale(dp,dp);
+        boolean scene=host.entry.scene!=null;
+        if (scene) c.scale(compact,compact,0,22);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(isPressed()?0xffb4c8f2:0xffdbe5ff);
+        DockPalette palette=host.dock.palette;
+        int surface=palette.badge;
+        paint.setColor(!isPressed() ? surface : DockColors.blend(surface,0xff25304a,.17f));
         c.drawRoundRect(2,10,71,34,12,12,paint);
-        paint.setColor(0xff193355);
+        paint.setColor(palette.glyph);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeWidth(1.55f);
-        float t=host.motion.open;
+        float t=host.compactEnabled ? 1 : host.motion.open;
         c.save();
         c.rotate((1-t)*-55,18,22);
         paint.setAlpha(Math.round(255*t));

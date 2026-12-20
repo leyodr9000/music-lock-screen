@@ -929,14 +929,24 @@ public final class LyricSource {
                 // that wrote a lyricInfo it could not fill, an id the database does not have -
                 // used to end the search, and the song played on with nothing on screen while a
                 // perfectly good answer sat one step further down.
+                boolean apple="com.apple.android.music".equals(pkg);
+                if (apple && r.lines.isEmpty()) {
+                    lyricon(controller,r);
+                    dropPlaceholder(r);
+                    dropUntimed(r);
+                }
                 if (r.lines.isEmpty() && info != null) {
                     session(info, r);
+                    dropPlaceholder(r);
+                    dropUntimed(r);
                 }
                 // The bridge, when the session had nothing. Same standing as the session's own
                 // payload and for the same reason - both are the player's lyric, handed over by
                 // whoever managed to reach it.
-                if (r.lines.isEmpty()) {
+                if (!apple && r.lines.isEmpty()) {
                     lyricon(controller, r);
+                    dropPlaceholder(r);
+                    dropUntimed(r);
                 }
                 // The other bridge, after the Lyricon one: same standing, same memory-read cost.
                 if (r.lines.isEmpty()) {

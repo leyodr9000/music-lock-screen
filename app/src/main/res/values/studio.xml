@@ -18,7 +18,7 @@
     <string name="music_provider_title">歌词提供器</string>
     <string name="music_provider">如果歌词不完整，请启用播放器对应的歌词提供器。网易云音乐可用词幕的 163-music 插件。</string>
     <string name="music_usage">锁屏操作</string>
-    <string name="music_guide">点「封面」展开，轻点大封面切换歌词。点「收起」返回锁屏壁纸。</string>
+    <string name="music_guide">点封面切换歌词。收起后，点小封面或歌名展开，点右侧按钮播放或暂停。滑动胶囊切换到通知，点按查看。</string>
     <string name="music_done">完成</string>
     <string name="music_appearance">应用外观</string>
     <string name="music_dynamic">跟随壁纸取色</string>
@@ -27,6 +27,12 @@
     <string name="music_full">全屏</string>
     <string name="music_square">方形</string>
     <string name="music_wall">壁纸</string>
+    <string name="music_notifications">查看通知</string>
+    <string name="music_half_shade">半屏</string>
+    <string name="music_full_shade">完整通知栏</string>
+    <string name="music_half_hint">播放器上移，在锁屏内显示通知。再次点击即可收起。</string>
+    <string name="music_full_hint">直接展开系统通知栏，上滑返回锁屏。</string>
+    <string name="music_compact">收起为迷你播放胶囊</string>
     <string name="music_clock">时钟跟随封面取色</string>
     <string name="music_clock_hint">收起音乐后恢复系统颜色</string>
     <string name="music_words">显示歌词</string>
@@ -53,8 +59,8 @@
     <string name="music_edit">仍可调整下方设置，开启后生效。</string>
     <string name="music_retry">重试</string>
     <string name="music_about">关于%1$s</string>
-    <string name="music_edition">PixelOS 适配版</string>
-    <string name="music_changes">基于 HyperMusicCover 06f768d 修改，适配 PixelOS 锁屏、媒体卡、时钟取色与歌词显示，重做应用设置界面。</string>
+    <string name="music_edition">Pixel / PixelOS 适配版</string>
+    <string name="music_changes">基于 HyperMusicCover 06f768d 修改，适配 Pixel / PixelOS 锁屏、媒体卡、时钟取色与歌词显示，重做应用设置界面。</string>
     <string name="music_repo">原项目仓库</string>
     <string name="music_fork">此版本的对应源码</string>
     <string name="music_unpublished">当前为本地修改版，尚未发布对应源码。</string>
@@ -80,4 +86,16 @@
     <string name="music_hold_short">保持亮屏</string>
     <string name="music_format_summary">%1$s · %2$d / %3$d sp · 行距 %4$d dp</string>
     <string name="music_type_section">字号与间距</string>
+    <string name="music_diagnostics">诊断信息</string>
+    <string name="music_diag_hint">解锁后再锁屏，亮屏停留 5 秒。复制报告前请勿重启系统界面。</string>
+    <string name="music_diag_unavailable">未收到系统界面的回复。请确认模块已启用并重启作用域，再试一次。</string>
+    <string name="music_diag_copy">复制诊断信息</string>
+    <string name="provider_installed">已安装 · %1$d</string>
+    <string name="provider_hint">仅显示已安装的提供器。插件需在 LSPosed 中启用并勾选对应播放器。</string>
+    <string name="provider_empty">未发现歌词提供器</string>
+    <string name="provider_get">可从 GitHub 获取对应播放器的插件。</string>
+    <string name="provider_syllable">逐字歌词</string>
+    <string name="provider_translation">翻译</string>
+    <string name="provider_refresh">刷新</string>
+    <string name="provider_error">无法读取歌词提供器</string>
 </resources>

@@ -3,6 +3,12 @@
 package com.os4.musiccover.ui.expressive
 
 import android.app.Activity
+import android.app.BroadcastOptions
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -44,6 +50,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.os4.musiccover.BuildConfig
 import com.os4.musiccover.R
 import com.os4.musiccover.app.LsposedService
 import com.os4.musiccover.app.ModuleBridge
@@ -54,8 +61,9 @@ import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import kotlin.math.*
 
 internal data class LockOptions(
-    val enabled: Boolean = true, val cover: Boolean = true, val style: Int = 0,
-    val bias: Float = .34f, val clock: Boolean = true, val lyrics: Boolean = true,
+    val enabled: Boolean = true, val cover: Boolean = true, val style: Int = 0, val coverChoice: Int = 0,
+    val bias: Float = .34f, val clock: Boolean = true, val compact: Boolean = true, val lyrics: Boolean = true,
+    val fullShade: Boolean = false,
     val keep: Boolean = true, val translate: Boolean = true, val online: Boolean = false,
     val gap: Int = 22, val seconds: Int = 0, val sweep: Boolean = true,
     val align: Int = 0, val size: Float = 25f, val neighborSize: Float = surroundingDefault(size),
@@ -65,9 +73,11 @@ internal data class LockOptions(
     fun write(prefs: SharedPreferences, remote: Boolean) = prefs.edit()
         .putBoolean(if (remote) "enabled" else "lock_enabled", enabled)
         .putBoolean(if (remote) "online" else "lock_online", online)
+        .putInt("cover_choice", coverChoice)
+        .putBoolean("notification_full_shade", fullShade)
         .putBoolean("cover", cover).putInt("style", style).putFloat("bias", bias)
         .putBoolean("lyrics", lyrics).putBoolean("translation", translate)
-        .putBoolean("lyric_clock", clock).putBoolean("lyric_keep", keep)
+        .putBoolean("compact_player", compact).putBoolean("lyric_clock", clock).putBoolean("lyric_keep", keep)
         .putInt("lyric_gap", gap).putInt("lyric_seconds", seconds).putBoolean("lyric_sweep", sweep)
         .putFloat("neighbor_size", neighborSize)
         .putInt("align", align).putFloat("size", size)
@@ -80,9 +90,11 @@ internal data class LockOptions(
             val current = p.getFloat("size", 25f).coerceIn(18f, 36f)
             return LockOptions(
                 enabled = p.getBoolean("lock_enabled", true),
+                coverChoice = p.getInt("cover_choice", 0),
+                fullShade = p.getBoolean("notification_full_shade", false),
                 cover = p.getBoolean("cover", true), style = p.getInt("style", 0).coerceIn(0, 2),
                 bias = p.getFloat("bias", .34f).coerceIn(0f, 1f), clock = p.getBoolean("lyric_clock", true),
-                lyrics = p.getBoolean("lyrics", true), keep = p.getBoolean("lyric_keep", true),
+                compact = p.getBoolean("compact_player", true), lyrics = p.getBoolean("lyrics", true), keep = p.getBoolean("lyric_keep", true),
                 translate = p.getBoolean("translation", true), online = p.getBoolean("lock_online", false),
                 gap = p.getInt("lyric_gap", 22).coerceIn(4, 48),
                 seconds = p.getInt("lyric_seconds", 0).takeIf { it in holdTimes } ?: 0,
@@ -94,7 +106,8 @@ internal data class LockOptions(
     }
 }
 
-private enum class Sheet { COVER, HOLD, THEME, HELP, RESET, NETWORK, RESTART }
+private enum class Sheet { COVER, NOTIFICATIONS, HOLD, THEME, HELP, RESET, NETWORK, RESTART, DIAGNOSTICS }
+private enum class StudioPage { HOME, STYLE, PROVIDERS }
 private enum class Sync { WAITING, SAVING, SAVED, FAILED }
 
 @Composable
@@ -154,8 +167,9 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
 
     MaterialExpressiveTheme(colorScheme = colors) {
         val scroll = rememberScrollState()
-        var format by rememberSaveable { mutableStateOf(false) }
-        BackHandler(enabled = format) { format = false }
+        var page by rememberSaveable { mutableStateOf(StudioPage.HOME) }
+        fun home() { page = StudioPage.HOME }
+        BackHandler(enabled = page != StudioPage.HOME) { home() }
         var about by rememberSaveable { mutableStateOf(false) }
         if (about) {
             ProjectAbout { about = false }
@@ -164,23 +178,34 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         var restarting by remember { mutableStateOf(false) }
-        AnimatedContent(format, Modifier.fillMaxSize(), label = "lyric style navigation",
+        AnimatedContent(page, Modifier.fillMaxSize(), label = "studio navigation",
             transitionSpec = {
-                val sign = if (targetState) 1 else -1
+                val sign = if (targetState != StudioPage.HOME) 1 else -1
                 (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it * sign / 5 } +
                     fadeIn(tween(210, 80))) togetherWith
                     (slideOutHorizontally(tween(300)) { -it * sign / 6 } + fadeOut(tween(120)))
-            }) { showStyle ->
-            if (showStyle) {
-                LyricStylePage(options, ::edit, sync, { retry++ }) { format = false }
+            }) { destination ->
+            if (destination == StudioPage.PROVIDERS) {
+                LyricProviders(::home)
+            } else if (destination == StudioPage.STYLE) {
+                LyricStylePage(options, ::edit, sync, { retry++ }, ::home)
             } else {
                 Scaffold(containerColor = colors.surface, snackbarHost = { SnackbarHost(snackbar) }, topBar = {
                     Surface(color = if (scroll.value > 2) colors.surfaceContainer else colors.surface) {
                         Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
                             WindowInsetsSides.Horizontal + WindowInsetsSides.Top)).padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(str(R.string.app_name), Modifier.weight(1f).padding(start = 4.dp).semantics { heading() },
-                                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                            Column(Modifier.weight(1f).padding(start = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(str(R.string.app_name), Modifier.semantics { heading() },
+                                    style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                Surface(shape = CircleShape, color = colors.primaryContainer,
+                                    contentColor = colors.onPrimaryContainer) {
+                                    Text("v${BuildConfig.VERSION_NAME}",
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                }
+                            }
                             IconButton(onClick = { sheet = Sheet.THEME }) {
                                 Icon(Icons.Rounded.Palette, str(R.string.music_appearance))
                             }
@@ -198,6 +223,10 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                                         text = { Text(str(R.string.music_restart)) },
                                         enabled = !restarting && sync != Sync.SAVING,
                                         onClick = { expanded = false; sheet = Sheet.RESTART })
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.Troubleshoot, null) },
+                                        text = { Text(str(R.string.music_diagnostics)) },
+                                        onClick = { expanded = false; sheet = Sheet.DIAGNOSTICS })
                                     DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Rounded.Info, null) },
                                         text = { Text(str(R.string.music_about, str(R.string.app_name))) },
@@ -230,16 +259,26 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                                 Setting(R.string.music_clock, Icons.Rounded.Schedule, s.clock) {
                                     edit(s.copy(clock = it))
                                 }
+                                Setting(R.string.music_compact, Icons.Rounded.PlayCircle, s.compact) {
+                                    edit(s.copy(compact = it))
+                                }
+                                LinkRow(R.string.music_notifications, Icons.Rounded.Notifications,
+                                    value = str(if (s.fullShade) R.string.music_full_shade else R.string.music_half_shade)) {
+                                    sheet = Sheet.NOTIFICATIONS
+                                }
                             }
                             Section(R.string.lyrics_section)
                             SettingsCluster {
                                 Setting(R.string.music_words, Icons.Rounded.Lyrics, s.lyrics) { edit(s.copy(lyrics = it)) }
+                                LinkRow(R.string.music_provider_title, Icons.Rounded.Extension) {
+                                    page = StudioPage.PROVIDERS
+                                }
                                 AnimatedVisibility(s.lyrics) {
                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         LinkRow(R.string.music_format, Icons.Rounded.FormatSize,
                                             detail = str(R.string.music_format_summary, str(alignLabels[s.align]),
                                                 s.size.roundToInt(), s.neighborSize.roundToInt(), s.gap)) {
-                                            format = true
+                                            page = StudioPage.STYLE
                                         }
                                         Setting(R.string.music_sweep, Icons.Rounded.GraphicEq, s.sweep) {
                                             edit(s.copy(sweep = it))
@@ -278,13 +317,24 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                     Column(Modifier.padding(top = 18.dp)) {
                         Choices(coverLabels, s.style,
                             listOf(Icons.Rounded.Fullscreen, Icons.Rounded.CropSquare, Icons.Rounded.Wallpaper)) {
-                            edit(s.copy(style = it))
+                            // Re-selecting the current style also leaves the lyric or collapsed page.
+                            edit(s.copy(style = it, coverChoice = s.coverChoice + 1))
                         }
                         AnimatedVisibility(s.style == 0) {
                             Adjust(R.string.cover_bias, s.bias, 0f..1f, true) { edit(s.copy(bias = it)) }
                         }
                     }
                 }
+            }
+            Sheet.NOTIFICATIONS -> OptionsSheet(R.string.music_notifications, ::dismiss) {
+                Choices(listOf(R.string.music_half_shade, R.string.music_full_shade),
+                    if (options.fullShade) 1 else 0,
+                    listOf(Icons.Rounded.VerticalAlignTop, Icons.Rounded.ExpandMore)) {
+                    edit(options.copy(fullShade = it == 1))
+                }
+                Text(str(if (options.fullShade) R.string.music_full_hint else R.string.music_half_hint),
+                    Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Sheet.HOLD -> OptionsSheet(R.string.music_hold_short, ::dismiss) {
                 val s = options
@@ -321,6 +371,7 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                     }
                 },
                 confirmButton = { TextButton(onClick = ::dismiss) { Text(str(R.string.music_done)) } })
+            Sheet.DIAGNOSTICS -> DiagnosticDialog(::dismiss)
             Sheet.RESTART -> AlertDialog(onDismissRequest = ::dismiss,
                 icon = { Icon(Icons.Rounded.RestartAlt, null) },
                 title = { Text(str(R.string.music_restart_title)) },
@@ -634,4 +685,54 @@ private val holdTimes = listOf(15, 30, 60, 120, 300, 600, 1800, 0)
             modifier = Modifier.semantics { contentDescription = title },
             onValueChangeFinished = { drag?.let(change); drag = null })
     }
+}
+
+@Composable
+private fun DiagnosticDialog(dismiss: () -> Unit) {
+    val context = LocalContext.current
+    var report by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        val result = kotlinx.coroutines.CompletableDeferred<String?>()
+        val request = Intent(context.packageName + ".PIXEL_REPORT")
+            .setPackage("com.android.systemui").addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                result.complete(resultData)
+            }
+        }
+        try {
+            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+            context.sendOrderedBroadcast(request, null, options, receiver, null, Activity.RESULT_CANCELED, null, null)
+            report = kotlinx.coroutines.withTimeoutOrNull(2500) { result.await() }.orEmpty()
+        } catch (_: RuntimeException) {
+            report = ""
+        }
+    }
+    val text = report
+    AlertDialog(onDismissRequest = dismiss,
+        icon = { Icon(Icons.Rounded.Troubleshoot, null) },
+        title = { Text(str(R.string.music_diagnostics)) },
+        text = {
+            when {
+                text == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                text.isBlank() -> Text(str(R.string.music_diag_unavailable))
+                else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(str(R.string.music_diag_hint), style = MaterialTheme.typography.bodyMedium)
+                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        Text(text, style = MaterialTheme.typography.bodySmall,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp)
+                                .verticalScroll(rememberScrollState()).padding(14.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!text.isNullOrBlank()) Button(onClick = {
+                val clip = ClipData.newPlainText(context.getString(R.string.music_diagnostics), text)
+                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+                dismiss()
+            }) { Text(str(R.string.music_diag_copy)) }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text(str(R.string.music_done)) } })
 }

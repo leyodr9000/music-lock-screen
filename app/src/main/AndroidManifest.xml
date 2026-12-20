@@ -14,11 +14,34 @@
         InstallStart, "needs to declare permission"), and without it there is no 安装未知应用
         switch for this app for the user to turn on. It grants nothing until they do.
     -->
+    <permission android:name="${applicationId}.permission.READ_PIXEL_REPORT" android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.permission.READ_PIXEL_REPORT" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
         <package android:name="io.github.proify.lyricon" />
+        <!-- LyricProvider modules without launcher activities. Other players are
+             visible via the launcher query below. No QUERY_ALL_PACKAGES. -->
+        <package android:name="io.github.proify.lyricon.amprovider" />
+        <package android:name="io.github.proify.lyricon.bodianprovider" />
+        <package android:name="io.github.proify.lyricon.cmprovider" />
+        <package android:name="io.github.proify.lyricon.feiniuprovider" />
+        <package android:name="io.github.proify.lyricon.gramophoneprovider" />
+        <package android:name="io.github.proify.lyricon.kgprovider" />
+        <package android:name="io.github.proify.lyricon.kwprovider" />
+        <package android:name="io.github.proify.lyricon.lxprovider" />
+        <package android:name="io.github.proify.lyricon.musicfreeprovider" />
+        <package android:name="io.github.proify.lyricon.paprovider" />
+        <package android:name="io.github.proify.lyricon.qishuiprovider" />
+        <package android:name="io.github.proify.lyricon.qmhdprovider" />
+        <package android:name="io.github.proify.lyricon.qmprovider" />
+        <package android:name="io.github.proify.lyricon.qqmusicprovider" />
+        <package android:name="io.github.proify.lyricon.retromusicprovider" />
+        <package android:name="io.github.proify.lyricon.splayerprovider" />
+        <package android:name="io.github.proify.lyricon.spotifyprovider" />
+        <package android:name="io.github.proify.lyricon.symfoniumprovider" />
+        <package android:name="io.github.proify.lyricon.xiaomimusicprovider" />
         <!-- 指纹快捷功能's app picker: the launchable apps, with their names and icons. -->
         <package android:name="com.android.systemui" />
         <intent>

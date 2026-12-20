@@ -129,7 +129,7 @@ private fun Overview(open: (Page) -> Unit) {
     }
 }
 
-@Composable private fun openLink(): (String) -> Unit {
+@Composable internal fun openLink(): (String) -> Unit {
     val context = LocalContext.current
     val handler = LocalUriHandler.current
     return { url ->
@@ -180,7 +180,7 @@ private fun Overview(open: (Page) -> Unit) {
         R.string.music_support to listOf(
             Credit("Material 3 Expressive", str(R.string.music_material), "https://m3.material.io/"),
             Credit("Lyricon", str(R.string.music_bridges), "https://github.com/tomakino/lyricon"),
-            Credit("LyricProvider", str(R.string.music_bridge_provider), "https://github.com/proify/LyricProvider"),
+            Credit("LyricProvider", str(R.string.music_bridge_provider), PROVIDER_REPOSITORY),
             Credit("SuperLyric", str(R.string.music_bridges), "https://github.com/HChenX/SuperLyric")
         )
     ) + entries.map { (section, list) -> section to list.filterNot { it.name.startsWith("@") } } + listOf(

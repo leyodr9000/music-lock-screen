@@ -10,6 +10,23 @@ final class DockColors {
         this.surface=surface; this.ink=ink; this.badge=badge;
         this.glyph=glyph; this.arrow=arrow; this.rim=rim;
     }
+    // The selected content and the notification row toggle do not end the music page.
+    static boolean tintShortcuts(boolean albumPage,boolean artworkEnabled,float shadePull) {
+        return albumPage && artworkEnabled && shadePull<.24f;
+    }
+
+    static boolean pluginFace(String name) {
+        return name.startsWith("com.android.systemui.clocks.") &&
+                (name.endsWith("ClockViewGroup") || name.endsWith("ClockSmallViewGroup")
+                || name.endsWith(".CustomDigitalTextView") || name.endsWith(".LottieDigitalTextView"));
+    }
+
+    // Pixel BigNum has no clock class or resource name. The small face is
+    // the generated #2 square with four stacked ImageViews in the clock row.
+    static boolean dial(int id,int w,int h,int top,int screen) {
+        return id==2 && w>0 && Math.abs(w-h)<=1 && top>=0 && top<screen*.35f;
+    }
+
     static int blend(int a,int b,float t) {
         int r=Math.round(((a>>16)&255)*(1-t)+((b>>16)&255)*t);
         int g=Math.round(((a>>8)&255)*(1-t)+((b>>8)&255)*t);

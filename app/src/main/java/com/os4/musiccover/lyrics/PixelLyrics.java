@@ -21,7 +21,25 @@ public final class PixelLyrics {
     private final Runnable lookup = this::load;
     private MediaController current;
     private String track, payload;
-    private int generation;
+    private int generation, sourceId;
+    public String diagnostics() {
+        String player=current==null ? null : current.getPackageName();
+        String src=usingLive() ? "live" : switch(sourceId) {
+            case LyricSource.SRC_LYRICON -> "LyricProvider";
+            case LyricSource.SRC_SUPERLYRIC -> "SuperLyric";
+            case LyricSource.SRC_LYRIC_INFO -> "session";
+            case LyricSource.SRC_NETEASE -> "NetEase";
+            case LyricSource.SRC_LOCAL -> "local";
+            case LyricSource.SRC_DATABASE -> "AMLL";
+            case LyricSource.SRC_HUB -> "TTML";
+            case LyricSource.SRC_LRCLIB -> "LRCLIB";
+            case LyricSource.SRC_KUGOU -> "KuGou";
+            case LyricSource.SRC_QQ -> "QQ";
+            case LyricSource.SRC_KUWO -> "Kuwo";
+            default -> loading ? "waiting" : "none";
+        };
+        return "lyrics="+src+" lines="+lines.size()+" online="+online+" bridge="+LyriconSource.status(player);
+    }
     private List<LyricLine> lines = Collections.emptyList();
     private final LiveLyrics live=new LiveLyrics();
     private boolean loading, online, translate, translated;
@@ -70,6 +88,7 @@ public final class PixelLyrics {
                 loading = false;
                 lines = Collections.emptyList();
                 translated = false;
+                sourceId=0;
                 payload = null;
             }
             if (changed) live.clear();
@@ -98,7 +117,10 @@ public final class PixelLyrics {
             Settings.LYRIC_TRANS.set(translate);
             LyricSource.load(current, (result,why,source) -> {
                 if (version != generation || attached != this) return;
-                if (!result.isEmpty() || lines.isEmpty()) lines = result;
+                if (!result.isEmpty() || lines.isEmpty()) {
+                    lines=result;
+                    sourceId=result.isEmpty() ? 0 : source;
+                }
                 loading = false;
                 int timed=0;
                 translated=false;

@@ -12,6 +12,10 @@ final class PixelMotion {
     private final PixelHost host;
     private final int[] pos=new int[2];
     private final ValueAnimator toggle=new ValueAnimator();
+    private final ValueAnimator returnToLock=new ValueAnimator();
+    private float downY, downX;
+    float exit;
+    private boolean lifting;
     private final ValueAnimator fade=new ValueAnimator();
     private static final PathInterpolator IN=new PathInterpolator(.24f,.02f,.18f,1f);
     private static final PathInterpolator OUT=new PathInterpolator(.28f,0,.21f,1f);
@@ -28,6 +32,11 @@ final class PixelMotion {
 
     PixelMotion(PixelHost owner) {
         host=owner;
+        returnToLock.setInterpolator(OUT);
+        returnToLock.addUpdateListener(a -> {
+            exit=(float)a.getAnimatedValue();
+            host.updateLyrics();
+        });
         nextId=host.id("actionNext");
         prevId=host.id("actionPrev");
         toggle.addUpdateListener(a -> {
@@ -45,6 +54,7 @@ final class PixelMotion {
         return ShadeMotion.curve(x,a,b);
     }
     void expand(boolean show) {
+        if (host.compactEnabled && !show) host.dock.foldForMini();
         host.wallpaper=!show;
         host.fingerDown=false;
         if (show) host.wordsPage=false;
@@ -56,7 +66,9 @@ final class PixelMotion {
         toggle.start();
     }
     void reset() {
-        tracking=dragging=sliding=false;
+        tracking=dragging=sliding=lifting=false;
+        returnToLock.cancel();
+        exit=0;
         settle.reset();
         candidate=centeredPage=null; centeredAt=0; offset=0; tapped=0;
         if (toggle.isStarted()) toggle.cancel();
@@ -72,6 +84,28 @@ final class PixelMotion {
 
     void observe(MotionEvent e) {
         int action=e.getActionMasked();
+        if (host.entry.scene==null && !host.wallpaper) {
+            if (action==MotionEvent.ACTION_DOWN) {
+                returnToLock.cancel();
+                downY=e.getY(); downX=e.getX();
+                lifting=downY>host.stageTop && downY<host.root.getHeight()-80*host.backdrop.dp;
+            } else if (lifting && action==MotionEvent.ACTION_MOVE && e.getPointerCount()==1) {
+                float distance=downY-e.getY();
+                if (distance>Math.abs(e.getX()-downX)) {
+                    exit=range(distance,12*host.backdrop.dp,host.root.getHeight()*.18f);
+                    host.updateLyrics();
+                }
+            }
+            if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1) {
+                lifting=false;
+                if (exit>0) {
+                    returnToLock.setStartDelay(exit>.6f ? 100 : 0);
+                    returnToLock.setFloatValues(exit,0);
+                    returnToLock.setDuration(225);
+                    returnToLock.start();
+                }
+            }
+        }
         if (action==MotionEvent.ACTION_DOWN) {
             dragging=false;
             tracking=host.nativeCard!=null && host.nativeCard.getGlobalVisibleRect(host.bounds)

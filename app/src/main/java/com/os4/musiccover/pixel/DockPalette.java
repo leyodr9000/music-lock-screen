@@ -14,7 +14,32 @@ import java.lang.reflect.Field;
 final class DockPalette {
     private final PixelHost host;
     private final View target;
-    private TextView clock;
+    private View clock, adjustedFace;
+    private int originalLeft, correctedLeft;
+    private final int[] position=new int[2];
+
+    private void restoreFace() {
+        if (adjustedFace!=null && adjustedFace.getLeft()==correctedLeft)
+            adjustedFace.offsetLeftAndRight(originalLeft-correctedLeft);
+        adjustedFace=null;
+    }
+
+    // Inflate can keep its large-face centering offset in the small clock
+    // slot. Only correct true edge clipping; leave SystemUI transitions alone.
+    private void alignFace(boolean stage) {
+        if (!stage || clock!=adjustedFace) restoreFace();
+        if (!stage || clock==null || host.entry.scene!=null || !clock.isShown()
+                || !clock.getClass().getName().endsWith(".InflateClockSmallViewGroup")) return;
+        if (clock==adjustedFace && clock.getLeft()==correctedLeft) return;
+        adjustedFace=null;
+        if (clock.getLeft()>=0 || host.motion.exit>0 || host.pull>0) return;
+        clock.getLocationInWindow(position);
+        if (position[0]>=0 || clock.getWidth()>=host.root.getWidth()) return;
+        originalLeft=clock.getLeft();
+        correctedLeft=Math.min(Math.round(30*host.backdrop.dp),host.root.getWidth()-clock.getWidth());
+        adjustedFace=clock;
+        clock.offsetLeftAndRight(correctedLeft-originalLeft);
+    }
     private Field lockColor;
     private long nextClockRead;
     private int clockColor=DockColors.DEFAULT_CLOCK, album=DockColors.NEUTRAL;
@@ -27,62 +52,153 @@ final class DockPalette {
 
     DockPalette(PixelHost host,View button) { this.host=host; target=button; }
 
-    private TextView tinted;
+    private View tinted, fingerprintTint;
+    private int fingerprintColor;
     private int applied,fromClock,toClock;
     private long clockStart;
     private boolean useArt;
+    private long resumeUntil;
+
+    void resumeClock() {
+        nextClockRead=0;
+        resumeUntil=SystemClock.elapsedRealtime()+500;
+    }
 
     private void clearClock() {
         if (tinted!=null) tinted.setRenderEffect(null);
         tinted=null;
+        clearFingerprint();
         applied=fromClock=toClock=0;
+    }
+
+    private void clearFingerprint() {
+        if (fingerprintTint!=null) fingerprintTint.setRenderEffect(null);
+        fingerprintTint=null;
+        fingerprintColor=0;
+    }
+
+    private void tintFingerprint(int value) {
+        View icon=host.fingerprint;
+        if (host.entry.scene!=null || icon==null || !icon.isShown()) {
+            clearFingerprint();
+            return;
+        }
+        View bg=icon.findViewById(host.id("device_entry_icon_bg"));
+        if (bg!=fingerprintTint) clearFingerprint();
+        if (bg==null || value==fingerprintColor) return;
+        // Preserve luminance on dark sensors so a light glyph stays legible.
+        android.graphics.ColorMatrix color=new android.graphics.ColorMatrix(new float[]{
+            ((value>>16)&255)/255f,0,0,0,0, 0,((value>>8)&255)/255f,0,0,0,
+            0,0,(value&255)/255f,0,0, 0,0,0,1,0});
+        bg.setRenderEffect(RenderEffect.createColorFilterEffect(new android.graphics.ColorMatrixColorFilter(color)));
+        fingerprintTint=bg;
+        fingerprintColor=value;
     }
 
     // Tint only the clock pixels. Its original text color, doze animation and
     // lockscreenColor stay owned by SystemUI on both music pages.
     void bindClock(boolean stage,boolean tint) {
+        boolean resume=stage && tint && SystemClock.elapsedRealtime()<resumeUntil;
         if (stage) updateClock();
+        alignFace(stage);
         int goal=tint ? DockColors.albumClock(album,clockColor) : clockColor;
         if (useArt!=tint) {
             useArt=tint;
             transition(SystemClock.elapsedRealtime());
         }
-        if (!stage || clock==null || !clock.isShown() || host.pull>=.24f) {
+        // A returning page already has a sampled album. Do not fade from
+        // wallpaper colors again. Leave ongoing changes between songs intact.
+        if (resume && tinted==null && old!=next) {
+            started=SystemClock.elapsedRealtime()-PixelMotion.ART_MS;
+            frame();
+        }
+        if (!stage || host.pull>=.24f) {
             clearClock();
             return;
         }
+        if (clock==null || !clock.isShown()) {
+            if (resume) nextClockRead=0;
+            if (clock==null || !clock.isAttachedToWindow() || !tint || host.entry.scene!=null) clearClock();
+            return;
+        }
+        resumeUntil=0;
         if (tinted!=null && tinted!=clock) clearClock();
         if (goal==clockColor && tinted==null) return;
         long now=SystemClock.elapsedRealtime();
         if (goal!=toClock) {
+            boolean rebind=tinted==null && tint && host.entry.scene==null && (resume || host.motion.open==1);
             fromClock=tinted==null ? clockColor : applied;
             toClock=goal;
-            clockStart=now;
+            clockStart=rebind ? now-PixelMotion.ART_MS : now;
         }
         float t=PixelMotion.range(now-clockStart,0,PixelMotion.ART_MS);
         if (t>=1 && goal==clockColor) { clearClock(); return; }
         int value=DockColors.blend(fromClock,goal,t);
+        if (tint) tintFingerprint(value); else clearFingerprint();
         if (value!=applied) {
-            clock.setRenderEffect(RenderEffect.createColorFilterEffect(
-                    new BlendModeColorFilter(value,BlendMode.SRC_IN)));
+            clock.setRenderEffect(clockEffect(clock,value));
             tinted=clock;
             applied=value;
         }
         if (t<1) host.root.postInvalidateOnAnimation();
     }
 
+    private static RenderEffect clockEffect(View face,int value) {
+        // A flat SRC_IN would merge overlapping digits and erase clock hands.
+        // Map the original luminance to the album hue for layered faces.
+        if (face instanceof ViewGroup) {
+            float r=((value>>16)&255)/230f,g=((value>>8)&255)/230f,b=(value&255)/230f;
+            float[] matrix={
+                    .213f*r,.715f*r,.072f*r,0,0,
+                    .213f*g,.715f*g,.072f*g,0,0,
+                    .213f*b,.715f*b,.072f*b,0,0,
+                    0,0,0,1,0};
+            return RenderEffect.createColorFilterEffect(new android.graphics.ColorMatrixColorFilter(matrix));
+        }
+        return RenderEffect.createColorFilterEffect(new BlendModeColorFilter(value,BlendMode.SRC_IN));
+    }
+
+    private boolean clockFace(View view,String name,int id,int width,int height) {
+        if (height>host.root.getHeight()*.45f || width>host.root.getWidth() || height<32*host.backdrop.dp) return false;
+        if (DockColors.pluginFace(name)) return true;
+        if (view instanceof android.widget.RelativeLayout group && group.getChildCount()==4
+                && DockColors.dial(id,width,height,view.getTop(),host.root.getHeight())) {
+            for (int i=0;i<4;i++) if (!(group.getChildAt(i) instanceof android.widget.ImageView)) return false;
+            return true;
+        }
+        String lower=name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("clock") && !lower.contains("smartspace")
+                && !lower.contains("weather") && !lower.contains("date") && !lower.contains("statusbar")) return true;
+        if (id<=0) return false;
+        try {
+            String key=host.root.getResources().getResourceEntryName(id);
+            return key.equals("lockscreen_clock_view") || key.equals("lockscreen_clock")
+                    || key.equals("small_clock") || key.equals("clock_view");
+        } catch (android.content.res.Resources.NotFoundException ignored) { return false; }
+    }
+
+    String diagnostics() {
+        return "clock="+(clock==null?"unavailable":clock.getClass().getSimpleName())
+                +" tint="+(tinted!=null)+" accent="+Integer.toHexString(badge);
+    }
+
     private void updateClock() {
         long now=SystemClock.elapsedRealtime();
-        if (now<nextClockRead) return;
+        if (now<nextClockRead && (clock==null || clock.isAttachedToWindow())) return;
+        if (now<resumeUntil && clock!=null && clock.isAttachedToWindow() && !clock.isShown()) return;
         nextClockRead=now+240;
-        if (clock==null || !clock.isAttachedToWindow()) {
+        if (clock==null || !clock.isAttachedToWindow() || !clock.isShown()) {
+            clearClock();
             clock=null;lockColor=null;
             if (host.fingerprint==null || !(host.fingerprint.getParent() instanceof ViewGroup)) return;
             ViewGroup group=(ViewGroup)host.fingerprint.getParent();
             for (int i=0;i<group.getChildCount();i++) {
                 View v=group.getChildAt(i);
-                if (v instanceof TextView && v.getClass().getName().endsWith(".FlexClockTextView")) {
-                    clock=(TextView)v;
+                if (!v.isShown() || v.getWidth()==0 || v.getHeight()==0) continue;
+                String name=v.getClass().getName();
+                if (name.endsWith(".FlexClockTextView") || host.entry.scene==null
+                        && clockFace(v,name,v.getId(),v.getWidth(),v.getHeight())) {
+                    clock=v;
                     try {
                         Field f=v.getClass().getSuperclass().getDeclaredField("lockscreenColor");
                         f.setAccessible(true);
@@ -93,7 +209,7 @@ final class DockPalette {
             }
         }
         if (clock==null || !clock.isShown()) return;
-        int color=clock.getCurrentTextColor();
+        int color=clock instanceof TextView text ? text.getCurrentTextColor() : DockColors.DEFAULT_CLOCK;
         if (lockColor!=null) {
             try { color=lockColor.getInt(clock); }
             catch(Throwable ignored) { lockColor=null; }
@@ -120,7 +236,8 @@ final class DockPalette {
             host.main.post(() -> {
                 if (host.closed || generation!=ticket) return;
                 album=result;
-                transition(start);
+                transition(SystemClock.elapsedRealtime());
+                host.updateLyrics();
             });
         });
     }
@@ -159,9 +276,9 @@ final class DockPalette {
         glyph=DockColors.blend(old.glyph,next.glyph,t);
         arrow=DockColors.blend(old.arrow,next.arrow,t);
         rim=DockColors.blend(old.rim,next.rim,t);
-        if (t<1) target.postInvalidateOnAnimation();
+        if (t<1) { target.postInvalidateOnAnimation(); host.coverSwitch.postInvalidateOnAnimation(); }
         else old=next;
     }
 
-    void close() { clearClock(); generation++; requested=null;clock=null; }
+    void close() { restoreFace(); clearClock(); generation++; requested=null;clock=null; }
 }
