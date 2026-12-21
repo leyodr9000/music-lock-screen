@@ -423,6 +423,7 @@ final class PixelDock {
         button.state(expanded,shelf?0:count);
         return limit;
     }
+    void languageChanged() { button.updateLabel(); }
     boolean hasRows() { return hasNotifications; }
     void toggleNotifications() {
         if (hasNotifications && host.visible && !host.closed) button.performClick();
@@ -768,7 +769,7 @@ final class PixelDock {
         private boolean open;
         private float pulse=1f,press;
         private final SpringDriver pressure=new SpringDriver(value -> {press=value;invalidate();});
-        private String label="通知";
+        private String label="";
         FoldButton() {
             super(host.root.getContext());
             setFocusable(true);
@@ -808,13 +809,17 @@ final class PixelDock {
         void state(boolean expanded,int number) {
             if (open==expanded && number==count) return;
             open=expanded; count=number;
-            label=number>0?(number>99?"99+":Integer.toString(number))+" 条通知":"查看通知";
-            setContentDescription(open?"收起通知":number>0?"展开"+label:"查看通知");
+            updateLabel();
+        }
+        void updateLabel() {
+            label=host.text.count(count);
+            setContentDescription(host.text.notificationAction(open,count));
             invalidate();
         }
         private void text(Canvas c,String text,float y,float opacity,int color) {
             p.setTextSize(16f);
-            if (p.measureText(text)>80f) p.setTextSize(14.5f);
+            float width=p.measureText(text);
+            if (width>80f) p.setTextSize(Math.min(14.5f,16f*88f/width));
             p.setColor(color);
             p.setAlpha(Math.round(255*Math.min(1,Math.max(0,opacity))));
             c.drawText(text,2f,y-(p.ascent()+p.descent())*.5f,p);
@@ -865,7 +870,7 @@ final class PixelDock {
             c.save();
             c.clipRect(-52,-17,56,17);
             if (labelShift<1) text(c,label,-20*labelShift,1-labelShift,ink);
-            if (labelShift>0) text(c,"收起通知",20*(1-labelShift),labelShift,ink);
+            if (labelShift>0) text(c,host.text.collapse,20*(1-labelShift),labelShift,ink);
             c.restore();
             float lift=pulse<.52f?(float)Math.sin(Math.PI*pulse/.52f):0;
             c.translate(half-26,0);

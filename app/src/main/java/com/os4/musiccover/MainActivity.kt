@@ -5,7 +5,6 @@ import com.os4.musiccover.app.AppSettings
 import com.os4.musiccover.app.LaunchBackground
 import com.os4.musiccover.app.LocaleHelper
 import com.os4.musiccover.app.LsposedService
-import android.content.Context
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
@@ -29,11 +28,6 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 
 class MainActivity : ComponentActivity() {
-
-    override fun attachBaseContext(newBase: Context) {
-        val language = LocaleHelper.getSavedLanguage(newBase)
-        super.attachBaseContext(LocaleHelper.wrapContext(newBase, language))
-    }
 
     /** Set once the first composition has run, so the splash can hand over to real content. */
     @Volatile
@@ -103,6 +97,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LocaleHelper.migrate(this)
         LsposedService.init(this)
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

@@ -22,6 +22,7 @@
     <string name="music_done">完成</string>
     <string name="music_appearance">应用外观</string>
     <string name="music_dynamic">跟随壁纸取色</string>
+    <string name="music_language_system">跟随系统</string>
     <string name="music_theme_auto">系统</string>
     <string name="music_cover">显示专辑封面</string>
     <string name="music_full">全屏</string>
@@ -87,7 +88,7 @@
     <string name="music_material">应用界面与动效</string>
     <string name="music_link_fail">无法打开链接</string>
     <string name="music_upstream_notice">以下为原项目声明，其中的仓库地址对应原版。</string>
-    <string name="music_date">修改于 2026-12-20</string>
+    <string name="music_date">修改于 2026-12-21</string>
     <string name="music_copy_url">复制仓库地址</string>
     <string name="music_library">开发框架与组件</string>
     <string name="music_back">返回</string>

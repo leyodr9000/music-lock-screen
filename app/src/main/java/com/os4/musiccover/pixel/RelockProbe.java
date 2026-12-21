@@ -174,5 +174,5 @@ final class RelockProbe extends BroadcastReceiver {
                 +" bindings="+entry.scene.sampleBindings());
     }
 
-    String snapshot() { return trace.snapshot(); }
+    String snapshot(boolean english) { return trace.snapshot(english); }
 }

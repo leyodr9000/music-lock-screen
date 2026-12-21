@@ -108,6 +108,11 @@ final class PixelArtwork extends View {
         fade.setBlendMode(BlendMode.DST_IN);
     }
 
+    @Override protected void onConfigurationChanged(android.content.res.Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        host.updateLanguage(configuration);
+    }
+
     void changeArt(Bitmap old,Bitmap next,long start,int travel) {
         if (old==null || old.isRecycled() || next==null || old!=cached || !blur.hasDisplayList()) return;
         RenderNode spare=oldWash;
@@ -193,7 +198,7 @@ final class PixelArtwork extends View {
                     if (report) host.resolver.frame(drawn ? "drawn" : "no-visible-line");
                 } else if (target) {
                     if (report) host.resolver.frame(host.resolver.loading() ? "waiting" : "empty");
-                    String message=host.resolver.loading() ? "正在读取歌词…" : "暂时没有歌词";
+                    String message=host.resolver.loading() ? host.text.loading : host.text.empty;
                     text(c,w,message,(a+b)/2,17*dp,.72f*amount*(1-shadeFade),false,-1);
                 }
                 c.restoreToCount(saved);

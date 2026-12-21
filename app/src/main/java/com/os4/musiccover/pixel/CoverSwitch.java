@@ -73,11 +73,15 @@ final class CoverSwitch extends View {
         }
         if ((stage || host.compactEnabled)!=expanded || getVisibility()!=VISIBLE) {
             expanded=stage || host.compactEnabled;
-            setContentDescription(expanded?"收起音乐封面":"打开音乐封面");
+            languageChanged();
             setVisibility(VISIBLE);
-            invalidate();
         }
     }
+    void languageChanged() {
+        setContentDescription(expanded ? host.text.hideArt : host.text.showArt);
+        invalidate();
+    }
+
     @Override protected void onDraw(Canvas c) {
         c.scale(dp,dp);
         c.scale(1-.13f*press,1-.19f*press,36.5f,22);
@@ -102,11 +106,11 @@ final class CoverSwitch extends View {
         c.drawCircle(18,22,6.3f-3*t,paint);
         c.drawCircle(18,22,1.7f,paint);
         paint.setStyle(Paint.Style.FILL);
-        paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(12.5f);
+        paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(host.text==LockText.EN ? 12f : 12.5f);
         float baseline=22-(paint.ascent()+paint.descent())*.5f;
         paint.setAlpha(Math.round(255*(1-PixelMotion.range(t,0,.54f))));
-        c.drawText("封面",45,baseline-6*t,paint);
+        c.drawText(host.text.cover,45,baseline-6*t,paint);
         paint.setAlpha(Math.round(255*PixelMotion.range(t,.4f,1)));
-        c.drawText("收起",45,baseline+6*(1-t),paint);
+        c.drawText(host.text.hide,45,baseline+6*(1-t),paint);
     }
 }

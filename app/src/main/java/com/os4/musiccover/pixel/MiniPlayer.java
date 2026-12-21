@@ -149,9 +149,13 @@ final class MiniPlayer extends View {
         setScaleY((.72f+.28f*arrival)*(1-.11f*press));
     }
 
+    void languageChanged() {
+        describe();
+        invalidate();
+    }
     private void describe() {
-        setContentDescription(notifications ? (host.dock.rowsOpen()?"收起通知":"查看通知")
-                : song+"，"+artist+"，点小封面或歌名展开，点右侧按钮播放或暂停"+(available?"，滑动胶囊查看通知":""));
+        setContentDescription(notifications ? host.text.notificationAction(host.dock.rowsOpen(),0)
+                : host.text.player(song,artist,available));
     }
     void hide() {
         if (waiting) {
@@ -312,8 +316,8 @@ final class MiniPlayer extends View {
         c.save();
         c.clipRect(52,10,w-48,46);
         int ink=colors.ink&0xffffff;
-        if (t<1) text(c,"查看通知",66,28-21*t,16,w-110,ink|(Math.round(255*(1-t))<<24),true);
-        if (t>0) text(c,"收起通知",66,49-21*t,16,w-110,ink|(Math.round(255*t)<<24),true);
+        if (t<1) text(c,host.text.notifications,66,28-21*t,host.text==LockText.EN?14:16,w-114,ink|(Math.round(255*(1-t))<<24),true);
+        if (t>0) text(c,host.text.collapse,66,49-21*t,16,w-114,ink|(Math.round(255*t)<<24),true);
         c.restore();
         c.save();
         c.translate(w-32,29-3*lift);

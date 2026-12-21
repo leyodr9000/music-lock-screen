@@ -16,6 +16,8 @@ import static com.os4.musiccover.pixel.PixelEntry.TAG;
 
 /** Main-thread binding for the lifetime of the attached shade window. */
 final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
+    LockText text=LockText.ZH;
+    private String language="";
     final PixelEntry entry;
     final ViewGroup root;
     final SharedPreferences prefs;
@@ -127,9 +129,21 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         Log.i(TAG,"attached controllers="+entry.ready()+" sessions="+players.size());
     }
 
+    void updateLanguage(android.content.res.Configuration configuration) {
+        LockText next=LockText.choose(language,configuration.getLocales().toLanguageTags());
+        if (text==next) return;
+        text=next;
+        coverSwitch.languageChanged();
+        if (mini!=null) mini.languageChanged();
+        dock.languageChanged();
+        backdrop.invalidate();
+    }
+
     void readSettings() {
         if (closed) return;
         try {
+            language=prefs.getString("display_language","");
+            updateLanguage(root.getResources().getConfiguration());
             enabled=prefs.getBoolean("enabled",true);
             align=prefs.getInt("align",0);
             size=Math.max(18,Math.min(36,prefs.getFloat("size",25)));

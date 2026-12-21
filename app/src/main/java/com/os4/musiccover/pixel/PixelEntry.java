@@ -43,7 +43,7 @@ public final class PixelEntry extends XposedModule {
                             +" / "+(scene!=null ? "Scene" : "View")+" / API "+Build.VERSION.SDK_INT
                             +" / "+Build.MODEL+"\n"+(scene==null ? "" : scene.diagnostics()+"\n")
                             +(host==null ? "" : host.diagnostics()+"\n")
-                            +(probe==null ? "" : probe.snapshot()+"\n")
+                            +(probe==null ? "" : probe.snapshot(intent.getBooleanExtra("english",host!=null && host.text==LockText.EN))+"\n")
                             +report.snapshot());
                 }
             },new IntentFilter(action),BuildConfig.APPLICATION_ID+".permission.READ_PIXEL_REPORT",

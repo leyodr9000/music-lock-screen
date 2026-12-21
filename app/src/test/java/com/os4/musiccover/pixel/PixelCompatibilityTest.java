@@ -4,6 +4,40 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PixelCompatibilityTest {
+    @Test public void languageSelectionRespectsOverrideAndOrderedSystemLocales() {
+        assertSame(LockText.EN,LockText.choose("en","zh-CN"));
+        assertSame(LockText.ZH,LockText.choose("zh-CN","en-US"));
+        assertSame(LockText.EN,LockText.choose("","fr-CA,en-GB,zh"));
+        assertSame(LockText.ZH,LockText.choose("","zh-Hans-CN,en-US"));
+        assertSame(LockText.EN,LockText.choose("","en-AU"));
+        assertSame(LockText.ZH,LockText.choose("",""));
+    }
+
+    @Test public void localizedPillsHandleCountsAndKeepTrackMetadata() {
+        assertEquals("Notifications",LockText.EN.count(0));
+        assertEquals("1 notification",LockText.EN.count(1));
+        assertEquals("2 notifications",LockText.EN.count(2));
+        assertEquals("99+ notifications",LockText.EN.count(100));
+        assertEquals("99+ 条通知",LockText.ZH.count(123));
+        assertTrue(LockText.EN.player("歌曲","Artist",true).contains("歌曲, Artist"));
+        assertEquals("Collapse notifications",LockText.EN.notificationAction(true,2));
+        assertEquals("Show 1 notification",LockText.EN.notificationAction(false,1));
+    }
+
+    @Test public void reportsCanSwitchLanguageWithoutLosingSamples() {
+        RelockTrace trace=new RelockTrace(0);
+        assertTrue(trace.snapshot(true).contains("No wake recorded"));
+        trace.begin(0,sample(0,0,"lock","shown",false));
+        trace.observe(600,sample(3,3,"lock","no-carousel",false));
+        trace.observe(1600,sample(7,7,"lock","no-carousel",false));
+        String english=trace.snapshot(true);
+        assertTrue(english.contains("Local analysis #1"));
+        assertTrue(english.contains("media carousel"));
+        assertTrue(trace.snapshot().contains("轮播"));
+        assertTrue(english.contains("sample#1"));
+        assertEquals(english,trace.snapshot(true));
+    }
+
     @Test public void android16UsesViewAnd17KeepsAutomaticSelection() {
         assertSame(PixelPlatform.VIEW_ONLY,PixelPlatform.forSdk(36));
         assertSame(PixelPlatform.AUTO,PixelPlatform.forSdk(37));

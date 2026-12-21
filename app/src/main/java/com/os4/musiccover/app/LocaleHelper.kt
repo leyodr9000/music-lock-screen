@@ -7,8 +7,8 @@
  */
 package com.os4.musiccover.app
 import android.content.Context
-import android.content.res.Configuration
-import java.util.Locale
+import android.app.LocaleManager
+import android.os.LocaleList
 
 object LocaleHelper {
 
@@ -21,27 +21,29 @@ object LocaleHelper {
         EN("en")
     }
 
+    // Android owns the per-app locale so Settings and the module agree.
     fun getSavedLanguage(context: Context): Language {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val code = prefs.getString(KEY_LANGUAGE, "") ?: ""
-        return Language.entries.find { it.code == code } ?: Language.SYSTEM
+        val locales = context.getSystemService(LocaleManager::class.java)?.applicationLocales
+        if (locales == null || locales.isEmpty) return Language.SYSTEM
+        return when (locales[0].language) {
+            "zh" -> Language.ZH_CN
+            "en" -> Language.EN
+            else -> Language.SYSTEM
+        }
     }
 
     fun setLanguage(context: Context, language: Language) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_LANGUAGE, language.code)
-            .apply()
+        val manager = context.getSystemService(LocaleManager::class.java) ?: return
+        val locales = LocaleList.forLanguageTags(language.code)
+        if (manager.applicationLocales != locales) manager.applicationLocales = locales
     }
 
-    fun wrapContext(context: Context, language: Language): Context {
-        if (language == Language.SYSTEM) return context
-        val locale = Locale.forLanguageTag(language.code)
-        Locale.setDefault(locale)
-
-        val config = Configuration(context.resources.configuration)
-        config.setLocale(locale)
-
-        return context.createConfigurationContext(config)
+    fun migrate(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val code = prefs.getString(KEY_LANGUAGE, null) ?: return
+        val old = Language.entries.find { it.code == code }
+        if (old != null && old != Language.SYSTEM && getSavedLanguage(context) == Language.SYSTEM)
+            setLanguage(context, old)
+        prefs.edit().remove(KEY_LANGUAGE).apply()
     }
 }

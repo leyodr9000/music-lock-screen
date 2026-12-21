@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.os4.musiccover.BuildConfig
 import com.os4.musiccover.R
+import com.os4.musiccover.app.LocaleHelper
 import com.os4.musiccover.app.LsposedService
 import com.os4.musiccover.app.ModuleBridge
 import kotlinx.coroutines.launch
@@ -111,7 +112,7 @@ internal data class LockOptions(
     }
 }
 
-private enum class Sheet { COVER, FINGERPRINT, NOTIFICATIONS, HOLD, THEME, HELP, RESET, NETWORK, RESTART, DIAGNOSTICS }
+private enum class Sheet { COVER, FINGERPRINT, NOTIFICATIONS, HOLD, THEME, LANGUAGE, HELP, RESET, NETWORK, RESTART, DIAGNOSTICS }
 private enum class StudioPage { HOME, STYLE, PROVIDERS, ABOUT }
 
 internal fun MotionScheme.pageMotion(forward: Boolean): ContentTransform {
@@ -194,16 +195,19 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
     val conflict = fingerprintState in setOf("alpha", "size", "transform", "drawable")
     val unavailable = fingerprintState == "unsupported"
     var sync by remember { mutableStateOf(Sync.WAITING) }
-    LaunchedEffect(service, options, retry) {
+    var language by remember(context) { mutableStateOf(LocaleHelper.getSavedLanguage(context)) }
+    LaunchedEffect(service, options, retry, language) {
         val current = service
         if (current == null) {
             sync = Sync.WAITING
             return@LaunchedEffect
         }
         val snapshot = options
+        val locale = language.code
         sync = Sync.SAVING
         val written = withContext(Dispatchers.IO) {
-            runCatching { snapshot.write(current.getRemotePreferences("pixel_lock"), remote = true).commit() }
+            runCatching { snapshot.write(current.getRemotePreferences("pixel_lock"), remote = true)
+                .putString("display_language", locale).commit() }
                 .getOrDefault(false)
         }
         sync = if (written) Sync.SAVED else Sync.FAILED
@@ -237,7 +241,8 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                             Column(Modifier.weight(1f).padding(start = 4.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(str(R.string.app_name), Modifier.semantics { heading() },
-                                    style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                    style = if (str(R.string.app_name).length > 10) MaterialTheme.typography.titleLarge
+                                        else MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                                 Surface(shape = CircleShape, color = colors.primaryContainer,
                                     contentColor = colors.onPrimaryContainer) {
                                     Text("v${BuildConfig.VERSION_NAME}",
@@ -262,6 +267,10 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                                         text = { Text(str(R.string.music_restart)) },
                                         enabled = !restarting && sync != Sync.SAVING,
                                         onClick = { expanded = false; sheet = Sheet.RESTART })
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.Language, null) },
+                                        text = { Text(str(R.string.settings_language)) },
+                                        onClick = { expanded = false; sheet = Sheet.LANGUAGE })
                                     DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Rounded.Troubleshoot, null) },
                                         text = { Text(str(R.string.music_diagnostics)) },
@@ -403,6 +412,15 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                 }
                 Reveal(s.keep) {
                     HoldDuration(s.seconds) { edit(s.copy(seconds = it)) }
+                }
+            }
+            Sheet.LANGUAGE -> OptionsSheet(R.string.settings_language, ::dismiss) {
+                val choices = listOf(LocaleHelper.Language.SYSTEM, LocaleHelper.Language.ZH_CN, LocaleHelper.Language.EN)
+                Choices(listOf(R.string.music_language_system, R.string.language_zh_cn, R.string.language_en),
+                    choices.indexOf(language), listOf(Icons.Rounded.Settings, Icons.Rounded.Language, Icons.Rounded.Language)) {
+                    dismiss()
+                    language = choices[it]
+                    LocaleHelper.setLanguage(context, language)
                 }
             }
             Sheet.THEME -> OptionsSheet(R.string.music_appearance, ::dismiss) {
@@ -761,6 +779,7 @@ private suspend fun requestSystemUi(context: Context, fingerprintOnly: Boolean =
     val result = kotlinx.coroutines.CompletableDeferred<String?>()
     val request = Intent(context.packageName + ".PIXEL_REPORT")
         .putExtra("fingerprintOnly", fingerprintOnly)
+        .putExtra("english", context.resources.configuration.locales[0].language == "en")
         .setPackage("com.android.systemui").addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
     val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) { result.complete(resultData) }

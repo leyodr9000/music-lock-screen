@@ -73,6 +73,7 @@
 
     <application
         android:label="@string/app_name"
+        android:localeConfig="@xml/music_locales"
         android:description="@string/module_description"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"

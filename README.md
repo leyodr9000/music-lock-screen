@@ -2,7 +2,9 @@
 
 **音乐锁屏（Music Lock Screen）** 是基于 [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 修改的 LSPosed 模块。在锁屏上轻点专辑封面即可切换滚动歌词，保留系统播放器的控制按钮和手势。
 
-[下载 RC.13 测试版](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.0-pixel-rc.13) · [安装与更新](#安装与更新) · [歌词与提供器](#歌词与提供器) · [问题反馈](#反馈)
+[下载 RC.29 测试版](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.0-pixel-rc.29) · [安装与更新](#安装与更新) · [歌词与提供器](#歌词与提供器) · [问题反馈](#反馈)
+
+**English** · Open **⋮ → Language → English** in Music Lock Screen. On a Chinese interface, choose **⋮ → 语言 → English**. After updating the APK, restart System UI once from **⋮ → Restart scope**. The module translates its own controls and diagnostics. Song titles and lyrics stay in their original language.
 
 ## 锁屏效果
 
@@ -14,7 +16,7 @@
 
 ## 设备支持
 
-**从 RC.29 起，同一个 APK 也可在原生 Pixel Android 16 上试用。** 模块根据系统界面（SystemUI）自动选择适配方式。上方 RC.13 下载仅适用于 Android 17。
+**从 RC.29 起，同一个 APK 也可在原生 Pixel Android 16 上试用。** 模块根据系统界面（SystemUI）自动选择适配方式。
 
 | 系统 | 适配情况 | 收起音乐后 |
 | --- | --- | --- |
@@ -32,7 +34,7 @@ Scene 布局的播放卡会根据可用空间和指纹位置调整布局。空�
 2. 打开音乐锁屏，确认首页显示「已开启」，点右上角「⋮ → 重启作用域」。更新 APK 后也需要重启一次系统界面。
 3. 播放音乐并锁屏，在系统播放卡上点「封面」。轻点大封面切换歌词，点「收起」返回壁纸。
 
-普通设置改动无需重启。若想下次锁屏直接显示封面，在「专辑封面」里重新点选「全屏」或「方形」。
+普通设置改动无需重启。「⋮ → 语言」可选择跟随系统、简体中文或 English，设置页和模块绘制的锁屏控件共用此选项。若想下次锁屏直接显示封面，在「专辑封面」里重新点选「全屏」或「方形」。
 
 ## 迷你播放胶囊与通知
 

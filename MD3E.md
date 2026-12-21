@@ -16,6 +16,7 @@
 
 ## 2026-12-21 · 0.2.0-pixel-rc.29
 
+- 同版本更新。首页「⋮ → 语言」支持跟随系统、简体中文和 English。应用使用 Android 应用语言设置，通过 LSPosed 同步模块绘制的锁屏控件、无障碍提示和诊断说明。系统原生播放器、歌曲信息和歌词保持原样。
 - 原生 Pixel Android 16（API 36）实验性适配。样本含 Compose 媒体辅助类，实际锁屏窗口使用 NotificationShadeWindowView。先验证 View 播放器、窗口回调和锁屏状态字段，再注册监听。API 37 保留原有 Scene 与 View 自动识别。
 - View 诊断细分媒体滚动容器、可见区域、标题与会话匹配等等待阶段，便于定位首次锁屏、切歌或重新亮屏后未显示的原因。
 - 使用 `python tools/check_pixel_systemui.py --aapt2 <aapt2路径> <SystemUI.apk>` 核对接口、资源 ID 和布局。所提供的 API 36 样本通过 25 项接口、17 个 ID 和 4 份布局检查，尚未在 Android 16 真机上验证。
