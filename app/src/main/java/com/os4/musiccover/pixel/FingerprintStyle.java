@@ -24,6 +24,13 @@ final class FingerprintStyle {
         return !wallpaper && !rows && (view ? pull<ShadeMotion.HANDOFF : pull==0);
     }
 
+    // Decide on the first guarded frame, before the dock resets its notification
+    // state. A later frame must not turn a half-screen notification into an album.
+    static boolean carryCredential(boolean transition,boolean wasVisible,boolean wasAlbum,
+                                   boolean carried,int selected) {
+        return transition && (selected==1 || selected==2) && (wasVisible ? wasAlbum : carried);
+    }
+
     static int resolve(String layers,int selected,boolean expanded,boolean fingerprint) {
         return expanded && fingerprint && "stock".equals(layers) && (selected==1 || selected==2)
                 ? selected : 0;

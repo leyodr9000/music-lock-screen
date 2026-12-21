@@ -19,6 +19,7 @@ final class FingerprintGuard extends View {
     private final Paint glyph=new Paint();
     private ImageView bg,fg;
     private boolean maskedBg,maskedFg;
+    private ImageView tintedForeground;
     private int mode,blocked;
     private String state="unknown";
     private int lastX,lastY,lastAlpha;
@@ -83,7 +84,14 @@ final class FingerprintGuard extends View {
     }
 
     // Keep ImageAlpha, visibility, layout, click actions and the actual sensor untouched.
+    private void clearCredentialTint() {
+        if (tintedForeground!=null && tintedForeground.getColorFilter()==glyph.getColorFilter())
+            tintedForeground.clearColorFilter();
+        tintedForeground=null;
+    }
+
     private void restore() {
+        clearCredentialTint();
         if (maskedBg && bg.getTransitionAlpha()==0) bg.setTransitionAlpha(1);
         if (maskedFg && fg.getTransitionAlpha()==0) fg.setTransitionAlpha(1);
         maskedBg=maskedFg=false;
@@ -91,12 +99,25 @@ final class FingerprintGuard extends View {
         mode=0;
     }
 
+    // Once the card disappears the native foreground is exposed. Keep the same
+    // white glyph without keeping a second drawing layer or a media hit target.
+    void credential() {
+        disable();
+        prepare(true,true);
+        if (mode==1 && fg!=null && fg.getColorFilter()==null) {
+            fg.setColorFilter(glyph.getColorFilter());
+            tintedForeground=fg;
+        }
+    }
+
     void prewarm(boolean interactive) {
+        clearCredentialTint();
         disable(); // No player hit area or duplicate foreground until layout is valid.
         prepare(true,interactive);
     }
 
     void prepare(boolean expanded) {
+        clearCredentialTint();
         // View has already passed the ON, dozing, dreaming and lock gates here.
         prepare(expanded,host.entry.scene==null);
     }

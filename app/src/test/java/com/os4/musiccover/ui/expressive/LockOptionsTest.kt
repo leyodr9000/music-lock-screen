@@ -8,6 +8,7 @@ class LockOptionsTest {
         assertFalse(LockOptions().online)
         assertTrue(LockOptions().clock)
         assertTrue(LockOptions().sweep)
+        assertTrue(LockOptions().duet)
         assertEquals(22, LockOptions().gap)
         assertEquals(0, LockOptions().seconds)
     }
@@ -36,7 +37,7 @@ class LockOptionsTest {
 
     @Test fun displayResetPreservesMasterAndConsent() {
         for (enabled in listOf(true,false)) for (network in listOf(true,false)) {
-            val altered = LockOptions(enabled = enabled, online = network, keep = false, gap = 48, seconds = 120, sweep = false,
+            val altered = LockOptions(enabled = enabled, online = network, keep = false, gap = 48, seconds = 120, sweep = false, duet = false,
                 cover = false, lyrics = false, clock = false, size = 36f, align = 2, style = 1)
             assertEquals(LockOptions(enabled = enabled, online = network), altered.resetDisplay())
         }

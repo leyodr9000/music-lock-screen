@@ -2,7 +2,7 @@
 
 **音乐锁屏（Music Lock Screen）** 是基于 [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 修改的 LSPosed 模块。在锁屏上轻点专辑封面即可切换滚动歌词，保留系统播放器的控制按钮和手势。
 
-[下载 RC.29 测试版](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.0-pixel-rc.29) · [安装与更新](#安装与更新) · [歌词与提供器](#歌词与提供器) · [问题反馈](#反馈)
+[下载 RC.32 测试版](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.0-pixel-rc.32) · [安装与更新](#安装与更新) · [歌词与提供器](#歌词与提供器) · [问题反馈](#反馈)
 
 **English** · Open **⋮ → Language → English** in Music Lock Screen. On a Chinese interface, choose **⋮ → 语言 → English**. After updating the APK, restart System UI once from **⋮ → Restart scope**. The module translates its own controls and diagnostics. Song titles and lyrics stay in their original language.
 
@@ -38,15 +38,15 @@ Scene 布局的播放卡会根据可用空间和指纹位置调整布局。空�
 
 ## 迷你播放胶囊与通知
 
-在 View 布局收起音乐后，点胶囊左侧的封面或歌名可重新展开，点右侧按钮播放或暂停。有通知时，**从胶囊内起滑**可在音乐和通知之间切换。
+在 View 布局下，收起音乐只折叠播放器。通知卡和折叠图标会移到原播放器的位置，仍遵循系统的锁屏通知设置。点胶囊左侧的封面或歌名可重新展开，点右侧按钮播放或暂停。有通知时，**从胶囊内起滑**可在音乐和通知之间切换。
 
 「查看通知」有两种模式，音乐页和迷你胶囊共用这个设置。
 
-- **半屏（默认）**　点「查看通知」在锁屏内展开，再点「收起通知」返回。RC.13 中，迷你胶囊的播放器和通知会一起过渡，动画中再次点击可直接反向收回。
+- **半屏（默认）**　在音乐页点「查看通知」展开，再点「收起通知」返回。使用迷你胶囊时可单独收放通知，播放器保持收起。
 - **完整通知栏**　打开系统锁屏通知栏，上滑返回。若系统接口不可用，模块会回退到半屏模式。
 
 <details>
-<summary>查看动图 · 滑动迷你胶囊，展开和收起通知</summary>
+<summary>查看早期版本动图 · 滑动迷你胶囊切换通知操作</summary>
 
 <p align="center">
   <img src="docs/images/capsule.gif" width="360" alt="在迷你胶囊内滑动到通知页，轻点查看通知，再收起并返回音乐页">
@@ -67,6 +67,8 @@ Scene 布局的播放卡会根据可用空间和指纹位置调整布局。空�
 
 启用插件后重启对应播放器。联网补词默认关闭。逐字高亮优先使用逐字时间轴，只有行时间时按行内时长估算。当前句字号、前后句字号、行间距和歌词页亮屏时长均可单独调整。
 
+**对唱歌词（实验性）**　在「歌词样式」中默认开启。Apple Music 通过词幕传来左右声部标记时，原文与翻译按声部分边显示，两人同时演唱时各自高亮。关闭此选项或缺少声部标记时，沿用原来的对齐方式。
+
 <details>
 <summary>查看设置截图 · 歌词样式、亮屏时长、封面、通知和歌词提供器</summary>
 
@@ -82,7 +84,7 @@ Scene 布局的播放卡会根据可用空间和指纹位置调整布局。空�
 
 ## 反馈
 
-首页标题下方会显示当前安装的版本号，反馈截图请保留这一行。出现问题后，在重启作用域前点首页右上角「⋮ → 诊断信息 → 复制诊断信息」。附上刚才的操作步骤即可。RC.29 保留最近 256 条状态变化，不包含曲名、歌词内容或文件路径。排查歌词来源时查看 `lyrics` 和 `bridge`，排查封面清晰度时查看 `cover` 和分辨率。
+首页标题下方会显示当前安装的版本号，反馈截图请保留这一行。出现问题后，在重启作用域前点首页右上角「⋮ → 诊断信息 → 复制诊断信息」。附上刚才的操作步骤即可。诊断保留最近 256 条状态变化，不包含曲名、歌词内容或文件路径。排查歌词来源时查看 `lyrics` 和 `bridge`，检查对唱声部标记时查看 `duet` 和 `rightRows`，排查封面清晰度时查看 `cover` 和分辨率。
 
 原生 Pixel 若在解锁后再锁屏时丢失封面，请保持音乐播放，再次亮屏后停留在锁屏 5 秒。解锁后立即复制报告。Android 16 请保留报告开头的 `View / API 36` 和 `native-card/` 记录。Scene 布局还会分析最近一次亮屏，最多保留 96 条窗口和亮灭屏记录及最近 24 条布局记录。重启系统界面会清空记录。
 
@@ -91,7 +93,7 @@ Scene 布局的播放卡会根据可用空间和指纹位置调整布局。空�
 使用 JDK 21、Android SDK 37.2。
 
 ```bash
-./gradlew :app:assembleDebug -PmcVersionName=0.2.0-pixel-rc.29 -PmcVersionCode=31 -PpixelSourceUrl=https://github.com/leyodr9000/music-lock-screen
+./gradlew :app:assembleDebug -PmcVersionName=0.2.0-pixel-rc.32 -PmcVersionCode=34 -PpixelSourceUrl=https://github.com/leyodr9000/music-lock-screen
 ```
 
 Windows 使用 `gradlew.bat`。APK 位于 `app/build/outputs/apk/debug/`。更多适配与发布说明见 [MD3E.md](MD3E.md)。

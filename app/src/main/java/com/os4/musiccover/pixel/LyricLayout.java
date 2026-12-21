@@ -25,6 +25,18 @@ final class LyricLayout {
         return offset*(other*lineHeight+gap)+near*(current-other)*lineHeight*.5f;
     }
 
+    // Blend the second focus into the preceding slot. Its height contributes half
+    // to each adjacent gap, so both voices stay centered even with translations.
+    static float focus(float offset,float spread) {
+        return focus(offset)+spread*focus(offset+1);
+    }
+
+    static float distance(float offset,float spread,float current,float other,float gap,float lineHeight) {
+        float base=distance(offset,current,other,gap,lineHeight);
+        float extra=Math.max(-1,Math.min(1,offset+1))*(current-other)*lineHeight;
+        return base+spread*.5f*(other*lineHeight+gap+extra);
+    }
+
     static float scroll(float advance,float width,float available) {
         return Math.max(0,Math.min(width-available,advance-available*.55f));
     }

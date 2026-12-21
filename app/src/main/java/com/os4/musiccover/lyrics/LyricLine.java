@@ -18,6 +18,8 @@ public final class LyricLine {
     final int start;
     /** Not final: a background vocal hung under this line can outlast it, and extends it. */
     int end;
+    // A backing vocal can continue after the lead has stopped singing.
+    int leadEnd;
     /** The second singer's line in a duet: drawn against the other edge. */
     final boolean opposite;
 
@@ -54,6 +56,7 @@ public final class LyricLine {
     /** The same background vocals as from, for a copy of it with other text. */
     void copyBackgrounds(LyricLine from) {
         backgrounds = from.backgrounds;
+        leadEnd = from.leadEnd;
     }
 
     public LyricLine(String text, String translation, int start, int end, boolean opposite,
@@ -103,6 +106,7 @@ public final class LyricLine {
         // last word gets no sweep at all and the line leaves just as it begins.
         // Every word's end, not the last one's: times are not required to be in order.
         if (words) for (int e : sylEnd) this.end = Math.max(this.end, e);
+        leadEnd = this.end;
     }
 
     /**

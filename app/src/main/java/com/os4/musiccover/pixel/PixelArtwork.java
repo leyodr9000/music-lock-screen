@@ -56,6 +56,9 @@ final class PixelArtwork extends View {
     private final SpringDriver pressure=new SpringDriver(v -> {touch=v;invalidate();});
     private boolean target,lastLive;
     private int focus=-1,origin=-1;
+    private boolean paired;
+    private float spread;
+    private final SpringDriver pairing=new SpringDriver(v -> {spread=v;invalidate();});
     private final SpringDriver flip=new SpringDriver(v -> {amount=v;invalidate();});
     private final SpringDriver follow=new SpringDriver(v -> {position=v;invalidate();});
     private final Shader coverMask=new LinearGradient(0,0,0,1,new int[]{0,Color.BLACK,Color.BLACK,0},
@@ -93,6 +96,9 @@ final class PixelArtwork extends View {
         presence=presented?1:0;
         flip.cancel();
         follow.cancel();
+        pairing.cancel();
+        paired=false;
+        spread=0;
         target=!host.wallpaper && host.words();
         page=amount=target ? 1 : 0;
         focus=-1;
@@ -199,7 +205,7 @@ final class PixelArtwork extends View {
                 } else if (target) {
                     if (report) host.resolver.frame(host.resolver.loading() ? "waiting" : "empty");
                     String message=host.resolver.loading() ? host.text.loading : host.text.empty;
-                    text(c,w,message,(a+b)/2,17*dp,.72f*amount*(1-shadeFade),false,-1);
+                    text(c,w,message,(a+b)/2,17*dp,.72f*amount*(1-shadeFade),false,-1,host.align);
                 }
                 c.restoreToCount(saved);
             }
@@ -281,6 +287,21 @@ final class PixelArtwork extends View {
             lastLive=live;
         }
         int index=host.resolver.index(ms);
+        boolean split=host.duet && host.resolver.hasDuet();
+        int partner=split ? host.resolver.otherVoice(index,ms) : -1;
+        if (partner>=0 && !host.resolver.singing(index,ms)) {
+            // A short response ended while the first voice still holds a note.
+            index=partner;
+            partner=-1;
+        }
+        boolean pair=partner>=0;
+        if (focus<0 || index<0 || Math.abs(index-focus)>1) {
+            pairing.cancel();
+            spread=pair?1:0;
+        } else if (paired!=pair) {
+            pairing.to(spread,pair?1:0,MotionSpring.LYRIC);
+        }
+        paired=pair;
         if (index!=focus) {
             origin=focus;
             if (focus>=0 && index>=0 && Math.abs(focus-index)==1) {
@@ -297,21 +318,31 @@ final class PixelArtwork extends View {
         float current=Math.min(host.size*dp,height/lineHeight);
         float other=Math.min(host.neighborSize*dp,height/lineHeight);
         float gap=host.gap*dp;
+        if (spread>0) {
+            gap=Math.min(gap,height*.16f/spread);
+            current=Math.min(current,(height-gap*spread)/((1+spread)*lineHeight));
+        }
         float font=Math.max(current,other);
         int radius=Math.min(RADIUS,2+(int)Math.ceil((height*.5f+font)/(other*lineHeight+gap)));
         float emphasis=Math.max(Math.min(origin,index),Math.min(Math.max(origin,index),position));
-        float sung=index<0 ? 0 : host.resolver.highlight(index,ms);
+        boolean sweeping=false;
         int save=c.saveLayerAlpha(0,a,w,b,(int)(255*amount*(1-shadeFade)));
         for (int i=index-radius;i<=index+radius;i++) {
-            String title=host.resolver.text(i);
+            // A sustained voice may span several short replies. Keep it adjacent
+            // to the current reply without drawing completed replies in between.
+            int row=pair && i<index ? partner+(i-index+1) : i;
+            String title=host.resolver.text(row);
             if (title.isEmpty()) continue;
             float off=i-position;
-            float y=center+LyricLayout.distance(off,current,other,gap,lineHeight);
+            float y=center+LyricLayout.distance(off,spread,current,other,gap,lineHeight);
             // Keep the active font steady as the baseline springs past center.
-            float strength=LyricLayout.focus(i-emphasis);
+            float strength=LyricLayout.focus(i-emphasis,spread);
             float size=LyricLayout.size(current,other,strength);
-            boolean active=i==index;
-            String translation=host.translation ? host.resolver.translation(i) : "";
+            boolean active=i==index || pair && i==index-1;
+            float sung=active ? host.resolver.highlight(row,ms,split) : -1;
+            if (active && sung<title.length()) sweeping=true;
+            int align=split ? host.resolver.alignment(row,host.align) : host.align;
+            String translation=host.translation ? host.resolver.translation(row) : "";
             float opacity=.31f+.69f*strength;
             if (y<a-font*1.2f || y>b+font*1.2f) continue;
             if (y>a && y<b) drawn=true;
@@ -329,8 +360,8 @@ final class PixelArtwork extends View {
             }
             try {
                 float base=soft ? font : y;
-                text(out,w,title,base,size,opacity,true,active?sung:-1);
-                if (!translation.isEmpty()) text(out,w,translation,base+size*.95f,size*.56f,opacity*.77f,false,-1);
+                text(out,w,title,base,size,opacity,true,sung,align);
+                if (!translation.isEmpty()) text(out,w,translation,base+size*.95f,size*.56f,opacity*.77f,false,-1,align);
             } finally {
                 if (soft) rows.endRecording();
             }
@@ -341,22 +372,22 @@ final class PixelArtwork extends View {
         mask(lyricMask,a,b);
         c.drawRect(0,a,w,b,fade);
         c.restoreToCount(save);
-        if (!follow.running() && playing) {
-            if (index>=0 && sung<host.resolver.text(index).length())
+        if (!follow.running() && !pairing.running() && playing) {
+            if (sweeping)
                 postInvalidateDelayed(16);
             else if (!live) postInvalidateDelayed(40);
         }
         return drawn;
     }
 
-    private void text(Canvas c,float w,String label,float cy,float size,float alpha,boolean bold,float fill) {
+    private void text(Canvas c,float w,String label,float cy,float size,float alpha,boolean bold,float fill,int align) {
         ink.setTypeface(bold?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
         ink.setTextSize(size);ink.setColor(Color.WHITE);
         float max=w-52*dp;
         boolean active=fill>=0;
         String value=active ? label : TextUtils.ellipsize(label,ink,max,TextUtils.TruncateAt.END).toString();
         float width=ink.measureText(value);
-        float x=host.align==0 ? 26*dp : host.align==2 ? w-26*dp-width : (w-width)*.5f;
+        float x=align==0 ? 26*dp : align==2 ? w-26*dp-width : (w-width)*.5f;
         float advance=width;
         if (active && fill<value.length()) {
             int whole=(int)fill;

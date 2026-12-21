@@ -18,7 +18,7 @@
     <string name="music_provider_title">歌词提供器</string>
     <string name="music_provider">如果歌词不完整，请启用播放器对应的歌词提供器。网易云音乐可用词幕的 163-music 插件。</string>
     <string name="music_usage">锁屏操作</string>
-    <string name="music_guide">点封面切换歌词。收起后，点小封面或歌名展开，点右侧按钮播放或暂停。滑动胶囊切换到通知，点按查看。</string>
+    <string name="music_guide">点封面切换歌词。收起后只保留迷你播放器，锁屏通知照常显示。点小封面或歌名展开，点右侧按钮播放或暂停。滑动胶囊可切换到通知操作。</string>
     <string name="music_done">完成</string>
     <string name="music_appearance">应用外观</string>
     <string name="music_dynamic">跟随壁纸取色</string>
@@ -52,6 +52,8 @@
     <string name="music_unlimited">播放期间</string>
     <string name="music_seconds">%1$d 秒</string>
     <string name="music_minutes">%1$d 分钟</string>
+    <string name="music_duet">对唱歌词</string>
+    <string name="music_duet_hint">有声部标记时，歌词和翻译按声部左右对齐</string>
     <string name="music_sweep">逐字高亮</string>
     <string name="music_sweep_hint">优先使用逐字时间轴，缺失时按整行时长估算</string>
     <string name="music_gap">歌词行间距</string>

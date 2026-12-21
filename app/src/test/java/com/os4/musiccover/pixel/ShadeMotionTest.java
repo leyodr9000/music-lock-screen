@@ -227,26 +227,100 @@ public class ShadeMotionTest {
         assertEquals(.5f,ShadeMotion.miniShadeAlpha(.08f),.001f);
     }
 
-    @Test public void miniShelfFollowsThePlayerWithoutAnAbruptCut() {
-        float oldCard=0,oldRows=0;
+    @Test public void compactWallpaperKeepsNativeNotificationsAndShelf() {
+        assertEquals(1f,ShadeMotion.lockRowsAlpha(true,0,0,1),0);
+        assertEquals(0f,ShadeMotion.lockRowsAlpha(true,1,0,1),0);
+        assertEquals(1f,ShadeMotion.lockRowsAlpha(true,1,1,1),0);
+        assertEquals(0f,ShadeMotion.lockRowsAlpha(true,0,0,0),0);
+        assertEquals(.4f,ShadeMotion.lockRowsAlpha(true,0,0,.4f),.001f);
+        assertEquals(.2f,ShadeMotion.lockRowsAlpha(false,0,.2f,1),0);
+        float previous=1;
         for (int i=0;i<=100;i++) {
-            float t=i/100f;
-            float card=ShadeMotion.miniPlayerAlpha(t),rows=ShadeMotion.miniRowsAlpha(t);
-            assertTrue(card>=oldCard && card-oldCard<.025f);
-            assertTrue(rows>=oldRows && rows-oldRows<.025f);
-            assertTrue(card>=rows);
-            assertTrue(ShadeMotion.miniOffsetDp(t,true)>=ShadeMotion.miniOffsetDp(t,false));
-            oldCard=card;
-            oldRows=rows;
+            float current=ShadeMotion.lockRowsAlpha(true,i/100f,0,1);
+            assertTrue(current<=previous && previous-current<.06f);
+            previous=current;
         }
-        assertEquals(0f,ShadeMotion.miniPlayerAlpha(0),0);
-        assertEquals(0f,ShadeMotion.miniRowsAlpha(0),0);
-        assertEquals(1f,oldCard,0);
-        assertEquals(1f,oldRows,0);
-        assertEquals(0f,ShadeMotion.miniOffsetDp(1,true),0);
-        assertEquals(0f,ShadeMotion.miniOffsetDp(1,false),0);
-        assertTrue(ShadeMotion.miniRowsAlpha(.5f)>.25f);
     }
+
+    @Test public void compactCredentialsOutlastExitTimeoutAndRepeatedCancelledSwipes() {
+        ShadeMotion.CompactCredential gate=new ShadeMotion.CompactCredential();
+        assertFalse(gate.frame(true,false,true,false,0));
+        assertFalse(gate.frame(true,true,false,false,16));
+        long now=16;
+        for (int duration:new int[]{304,619,674,706,30000}) {
+            assertTrue(gate.frame(true,false,true,false,now+=16));
+            assertTrue(gate.frame(true,false,true,false,now+=duration));
+            assertFalse(gate.frame(true,true,false,false,now+=16));
+        }
+        assertEquals(5,gate.transitions);
+    }
+
+    @Test public void onlyAConfirmedCredentialReturnCanBridgeMissingMedia() {
+        ShadeMotion.CompactCredential gate=new ShadeMotion.CompactCredential();
+        gate.frame(true,true,false,false,0);
+        assertFalse(gate.frame(true,false,false,true,16));
+        gate.frame(true,true,false,false,32);
+        assertTrue(gate.frame(true,false,true,false,48));
+        assertTrue(gate.frame(true,false,false,true,2500));
+        assertTrue(gate.frame(true,false,false,true,2999));
+        assertFalse(gate.frame(true,false,false,true,3000));
+        assertFalse(gate.frame(true,false,true,false,3016));
+    }
+
+    @Test public void compactCredentialsReleaseOnUnlockShadeOrIneligibleSurface() {
+        for (boolean eligible:new boolean[]{true,false}) {
+            ShadeMotion.CompactCredential gate=new ShadeMotion.CompactCredential();
+            gate.frame(true,true,false,false,0);
+            assertTrue(gate.frame(true,false,true,false,16));
+            assertFalse(gate.frame(eligible,false,!eligible,false,32));
+            assertFalse(gate.frame(true,false,true,false,48));
+        }
+    }
+
+    @Test public void pillIsHiddenOverPasswordAndReturnsWithoutAnOpacityJump() {
+        assertEquals(0,ShadeMotion.CompactCredential.alpha(true,1),0);
+        assertEquals(0,ShadeMotion.CompactCredential.alpha(false,-1),0);
+        assertEquals(.42f,ShadeMotion.CompactCredential.alpha(false,.42f),0);
+        ShadeMotion.CompactReturn r=new ShadeMotion.CompactReturn();
+        r.frame(true,true,false,0,1000);
+        r.resumeCredential(.42f,1000);
+        assertEquals(.42f,r.alpha(0,1,1000),0);
+        float mid=r.alpha(0,1,1016);
+        assertTrue(mid>.42f && mid<1);
+        assertEquals(1,r.alpha(0,1,1100),0);
+        assertFalse(r.fading());
+    }
+
+    @Test public void compactShelfAndFirstNotificationReuseTheActualMediaSlot() {
+        assertEquals(618,ShadeMotion.compactLift(635,598,1253,2.75f,0,0));
+        assertEquals(381,ShadeMotion.compactLift(502,367,883,2,0,0));
+        assertEquals(0,ShadeMotion.compactLift(635,598,300,3,0,0));
+        assertEquals(0,ShadeMotion.compactLift(635,598,Float.POSITIVE_INFINITY,3,0,0));
+        assertEquals(0,ShadeMotion.compactLift(635,0,1253,3,0,0));
+        assertEquals(646,ShadeMotion.compactLift(635,598,1740,3,0,0));
+    }
+
+    @Test public void compactListReturnsBeforeShadeOrPlayerTakeOver() {
+        assertEquals(0,ShadeMotion.compactLift(635,598,1253,3,.28f,0));
+        assertEquals(0,ShadeMotion.compactLift(635,598,1253,3,0,ShadeMotion.HANDOFF));
+        int previous=618;
+        for (int i=0;i<=100;i++) {
+            int current=ShadeMotion.compactLift(635,598,1253,3,0,ShadeMotion.HANDOFF*i/100);
+            assertTrue(current<=previous && previous-current<=10);
+            previous=current;
+        }
+        assertEquals(0,previous);
+    }
+
+    @Test public void compactReturnMasksOnlyMediaDuringReattachment() {
+        for (boolean mini:new boolean[]{true,false}) {
+            assertTrue(ShadeMotion.maskReturningChild("stack.MediaContainerView",mini));
+            assertEquals(!mini,ShadeMotion.maskReturningChild("row.ExpandableNotificationRow",mini));
+            assertEquals(!mini,ShadeMotion.maskReturningChild("bar.NotificationShelf",mini));
+            assertFalse(ShadeMotion.maskReturningChild("bar.Other",mini));
+        }
+    }
+
     @Test public void nativeCardOwnsTheEndOfTheGesture() {
         assertEquals(1057f,ShadeMotion.offset(1057,2670,0),0);
         assertEquals(0f,ShadeMotion.offset(1057,2670,ShadeMotion.HANDOFF),0);

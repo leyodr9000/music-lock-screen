@@ -15,6 +15,23 @@ public class LyricLayoutTest {
         }
     }
 
+    @Test public void duetBalancesBothRowsAndKeepsSpacingDuringMotion() {
+        for (float current:new float[]{18,36}) for (float h:new float[]{1.18f,1.95f}) {
+            float gap=22, other=25;
+            float radius=(current*h+gap)/2;
+            assertEquals(-radius,LyricLayout.distance(-1,1,current,other,gap,h),.001f);
+            assertEquals(radius,LyricLayout.distance(0,1,current,other,gap,h),.001f);
+            for (int k=0;k<=10;k++) for (int i=-35;i<=25;i++) {
+                float spread=k*.1f, x=i*.1f;
+                float first=LyricLayout.distance(x,spread,current,other,gap,h);
+                float second=LyricLayout.distance(x+1,spread,current,other,gap,h);
+                float a=LyricLayout.size(current,other,LyricLayout.focus(x,spread));
+                float b=LyricLayout.size(current,other,LyricLayout.focus(x+1,spread));
+                assertEquals(gap+(a+b)*h*.5f,second-first,.001f);
+            }
+        }
+    }
+
     @Test public void sizesFollowFocusOnly() {
         assertEquals(30,LyricLayout.size(30,18,LyricLayout.focus(0)),.001f);
         assertEquals(24,LyricLayout.size(30,18,LyricLayout.focus(-.5f)),.001f);

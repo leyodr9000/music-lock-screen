@@ -71,7 +71,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     long lastChange;
     int flips;
     int gap,holdSeconds;
-    boolean sweep;
+    boolean sweep, duet;
     boolean closed, visible, enabled, lyrics, albumClock, keepLyrics, warned;
     // LSPosed emits one callback per changed key, even for a single preference commit.
     private final Runnable updateSettings=this::readSettings;
@@ -157,6 +157,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             gap=Math.max(4,Math.min(48,prefs.getInt("lyric_gap",22)));
             holdSeconds=Math.max(0,Math.min(1800,prefs.getInt("lyric_seconds",0)));
             sweep=prefs.getBoolean("lyric_sweep",true);
+            duet=prefs.getBoolean("lyric_duet",true);
             keepLyrics=prefs.getBoolean("lyric_keep",true);
             online=prefs.getBoolean("online",false);
             translation=prefs.getBoolean("translation",true);
@@ -248,7 +249,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
                     +(art==null || art.isRecycled() ? "none" : art.getWidth()+"x"+art.getHeight())
                     +" wakeFrames="+wakeFrames+" "+dock.palette.diagnostics()+" clockSetting="+albumClock+" "+dock.alignment()+guard.diagnostics()
                     +" shadeGaps="+shadeReturn.gaps+" miniGaps="+miniReturn.gaps
-                    +" miniEarly="+miniReturn.early+" miniExpired="+miniReturn.expired+resolver.history();
+                    +" miniCredentials="+miniCredential.transitions+" miniEarly="+miniReturn.early+" miniExpired="+miniReturn.expired+resolver.history();
         } catch (Throwable t) { return "media-diagnostics-unavailable"; }
     }
 
@@ -534,9 +535,9 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     }
 
     // The stock stack can draw before the first usable lock-screen frame.
-    // Carry only the previously docked/parked player and its folded rows.
+    // A parked mini player never owns the native notification list.
     boolean holdingRows() {
-        return !closed && !visible && (wakingRow!=null || exitRow!=null);
+        return !closed && !visible && !compact() && (wakingRow!=null || exitRow!=null);
     }
     private boolean wakeArmed;
     private final WakeAppearance wakeAppearance=new WakeAppearance();
@@ -555,9 +556,23 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     private long washStart;
     private float washAlpha;
     boolean credentialWash,shadeWash;
+    private boolean credentialFingerprint;
     private final ShadeMotion.Return shadeReturn=new ShadeMotion.Return();
 
     final ShadeMotion.CompactReturn miniReturn=new ShadeMotion.CompactReturn();
+
+    private final ShadeMotion.CompactCredential miniCredential=new ShadeMotion.CompactCredential();
+
+    private boolean holdCompactCredential(boolean ready) throws IllegalAccessException {
+        boolean eligible=enabled && compact() && pull==0 && active!=null && playback!=null
+                && (style!=2 && image!=null || hasWords()) && root.isShown()
+                && root.getDisplay()!=null && root.getDisplay().getState()==Display.STATE_ON
+                && root.getWidth()<=root.getHeight() && !entry.inQuickSettings();
+        boolean guard=eligible && !ready && ("bouncer-guard".equals(sceneReason) || "bouncer".equals(sceneReason))
+                && entry.credentialTransition();
+        return miniCredential.frame(eligible,ready,guard,"native-card".equals(sceneReason),
+                SystemClock.uptimeMillis());
+    }
 
     private boolean returningToMini(boolean miniPage,boolean ready) throws IllegalAccessException {
         boolean eligible=miniPage && enabled && active!=null && playback!=null
@@ -588,9 +603,12 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     private void handOffWash(boolean show) throws IllegalAccessException {
         long now=SystemClock.uptimeMillis();
         boolean wasFading=credentialWash;
-        if (show || !enabled || wallpaper || pull>0 || root.getDisplay()==null
-                || root.getDisplay().getState()!=Display.STATE_ON
-                || (!visible && !wasFading) || !entry.credentialTransition()) {
+        boolean transition=!show && enabled && !wallpaper && pull==0 && root.getDisplay()!=null
+                && root.getDisplay().getState()==Display.STATE_ON && (visible || wasFading || credentialFingerprint)
+                && entry.credentialTransition();
+        credentialFingerprint=FingerprintStyle.carryCredential(transition,visible,
+                !dock.rowsOpen() && (style!=2 && image!=null || hasWords()),credentialFingerprint,fingerprintStyle);
+        if (!transition) {
             credentialWash=false;
         } else {
             if (visible) {
@@ -709,6 +727,8 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             dock.releaseReturningRows();
             if (entry.probe!=null) entry.probe.frame();
             boolean show=allowed();
+            boolean resumingMini=miniCredential.holding && show;
+            boolean credentialMini=mini!=null && holdCompactCredential(show);
             // The lock container can return before the scroller is measurable.
             // Keep the QS carousel itself and the open notification list untouched.
             if (mini!=null) dock.compactContainer(!show && compact() && enabled && wakeArmed
@@ -722,7 +742,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
                 guardExit(show);
                 if (exitRow==null) guardWake(show);
             }
-            if (!show && (!preferred.isEmpty() || selectedToken!=null)
+            if (!show && !credentialMini && (!preferred.isEmpty() || selectedToken!=null)
                     && (!entry.locked() || entry.scene==null && (nativeCard==null || !nativeCard.isShown()))) {
                 selectedToken=null;
                 selectedPackage="";
@@ -785,13 +805,19 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
                 restoreCard();
                 dock.protectSensor(false);
                 dock.layoutLimit(root.getHeight(),backdrop.dp);
+                if (resumingMini) miniReturn.resumeCredential(mini.getAlpha(),SystemClock.uptimeMillis());
                 mini.bind(true);
+            } else if (credentialMini) {
+                // Keep visible=false: the credential surface owns every gesture.
+                dock.holdCompactLayout();
+                mini.holdCredential(bouncerShowing() || entry.windowBouncerShowing());
+                if ("native-card".equals(sceneReason)) root.postInvalidateOnAnimation();
             } else {
                 boolean reattaching=returningShade && shadeReturn.maskRows;
                 restorePosition(returning || reattaching,pendingFingerprint,compactGap);
                 // The current stack can differ from the one saved before the
                 // fling. Mask its direct children until bind(true) parks the row.
-                if (reattaching || compactGap) dock.hideReturningRows();
+                if (reattaching || compactGap) dock.hideReturningRows(compactGap);
                 if (compactGap) {
                     // The session is live but the native carrier is not. Draw
                     // the same pill without moving the carousel or taking input.
@@ -816,7 +842,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
                 mini.fadeCard(switching);
                 dock.coverBackground(stage && art);
             }
-            dock.tintShelf(show && (stage || compact) && image!=null);
+            dock.tintShelf(show && stage && image!=null);
             coverSwitch.bind(show && !compact && (art || hasWords()),!wallpaper);
             if (stage) {
                 if (motion.exit>0) coverSwitch.setAlpha(coverSwitch.getAlpha()*(1-motion.exit));
@@ -871,7 +897,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     void close() {
         if (closed) return;
         closed=true;
-        credentialWash=false;
+        credentialWash=credentialFingerprint=false;
         if (entry.probe!=null) entry.probe.event("host-closed");
         screen.update(false,false,0);
         releaseExit();
@@ -1003,9 +1029,10 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     void restorePosition() { restorePosition(false,false,false); }
 
     private void restorePosition(boolean returning,boolean pending,boolean keepPill) {
-        if (returning || pending) {
+        if (returning || pending || credentialFingerprint) {
             if (fingerprint==null || !fingerprint.isAttachedToWindow()) fingerprint=root.findViewById(sensorId);
-            guard.prewarm(returning);
+            if (credentialFingerprint) guard.credential();
+            else guard.prewarm(returning);
         } else guard.reset();
         if (mini!=null && !keepPill) mini.hide();
         if (entry.scene!=null) entry.scene.resetPosition();

@@ -62,19 +62,15 @@ final class MiniPlayer extends View {
     private float originalAlpha;
     private boolean blending,waiting;
     void fadeCard(boolean active) {
-        float rows=host.dock.rowsProgress();
-        boolean unfolding=!active && host.compact() && isShown() && rows>0 && rows<1;
-        View card=active || unfolding ? host.nativeCard : null;
+        View card=active ? host.nativeCard : null;
         if (card!=fadingCard) {
             if (fadingCard!=null) fadingCard.setTransitionAlpha(originalAlpha);
             fadingCard=card;
             if (card!=null) originalAlpha=card.getTransitionAlpha();
         }
-        if (card!=null) card.setTransitionAlpha(originalAlpha*(active
-                ? ShadeMotion.playerAlpha(host.motion.open) : ShadeMotion.miniPlayerAlpha(rows)));
+        if (card!=null) card.setTransitionAlpha(originalAlpha*ShadeMotion.playerAlpha(host.motion.open));
     }
-    void bind(boolean park) {
-        boolean pending=!host.visible;
+    private void pending(boolean pending) {
         if (waiting!=pending) {
             waiting=pending;
             setImportantForAccessibility(waiting ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
@@ -86,8 +82,21 @@ final class MiniPlayer extends View {
                 pressure.cancel();press=0;scalePill();
             }
         }
+    }
+
+    // Do not bind new metadata, unpark the player or accept input during a
+    // credential gesture. Only the already displayed pill can follow shortcuts.
+    void holdCredential(boolean passwordVisible) {
+        pending(true);
+        float alpha=ShadeMotion.CompactCredential.alpha(passwordVisible,host.dock.shortcutAlpha());
+        setAlpha(alpha);
+        setVisibility(alpha>0 ? VISIBLE : INVISIBLE);
+    }
+
+    void bind(boolean park) {
+        pending(!host.visible);
         // Leave the native player on screen until the last frame of collapse.
-        if (waiting || !park || host.dock.rowsProgress()>0) restore();
+        if (waiting || !park) restore();
         else if (!parked()) {
             restore();
             row=host.mediaContainer;
@@ -154,7 +163,7 @@ final class MiniPlayer extends View {
         invalidate();
     }
     private void describe() {
-        setContentDescription(notifications ? host.text.notificationAction(host.dock.rowsOpen(),0)
+        setContentDescription(notifications ? host.text.notificationAction(host.dock.miniRowsOpen(),0)
                 : host.text.player(song,artist,available));
     }
     void hide() {
@@ -299,7 +308,7 @@ final class MiniPlayer extends View {
     }
 
     private void drawNotificationPage(Canvas c,float w,DockPalette colors) {
-        float t=ShadeMotion.curve(host.dock.rowsProgress(),.04f,.96f);
+        float t=ShadeMotion.curve(host.dock.miniRowsProgress(),.04f,.96f);
         float lift=(float)Math.sin(t*Math.PI);
         c.save();
         c.translate(29,29);

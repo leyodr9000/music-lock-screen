@@ -37,6 +37,28 @@ public class FingerprintStyleTest {
         assertTrue(FingerprintStyle.onAlbum(false,false,false,0));
     }
 
+    @Test public void cancelledUnlockKeepsOnlyAlbumStylesUntilSystemHandoff() {
+        for (int selected:new int[]{1,2}) {
+            boolean held=FingerprintStyle.carryCredential(true,true,true,false,selected);
+            assertTrue(held);
+            for (int frame=0;frame<180;frame++) {
+                held=FingerprintStyle.carryCredential(true,false,false,held,selected);
+                assertTrue(held);
+                assertEquals(selected,FingerprintStyle.resolve("stock",selected,held,true));
+                assertEquals(0,FingerprintStyle.resolve("alpha",selected,held,true));
+                assertEquals(0,FingerprintStyle.resolve("stock",selected,held,false));
+            }
+            assertFalse(FingerprintStyle.carryCredential(false,false,false,held,selected));
+        }
+    }
+
+    @Test public void credentialsCannotStartAStyleOverNotificationsOrStockLock() {
+        assertFalse(FingerprintStyle.carryCredential(true,true,true,false,0));
+        assertFalse(FingerprintStyle.carryCredential(true,true,false,false,1));
+        assertFalse(FingerprintStyle.carryCredential(true,false,true,false,1));
+        assertFalse(FingerprintStyle.carryCredential(false,true,true,true,2));
+    }
+
     @Test public void onlyExpandedFingerprintAcceptsAValidChoice() {
         String stock=FingerprintStyle.classify(255,255,false,false,true,true);
         assertEquals("stock",stock);

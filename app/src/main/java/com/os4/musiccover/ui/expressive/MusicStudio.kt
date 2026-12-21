@@ -69,7 +69,7 @@ internal data class LockOptions(
     val bias: Float = .34f, val clock: Boolean = true, val compact: Boolean = true, val lyrics: Boolean = true,
     val fullShade: Boolean = false, val fingerprint: Int = 0,
     val keep: Boolean = true, val translate: Boolean = true, val online: Boolean = false,
-    val gap: Int = 22, val seconds: Int = 0, val sweep: Boolean = true,
+    val gap: Int = 22, val seconds: Int = 0, val sweep: Boolean = true, val duet: Boolean = true,
     val align: Int = 0, val size: Float = 25f, val neighborSize: Float = surroundingDefault(size),
 ) {
     fun resetDisplay() = LockOptions(enabled = enabled, online = online)
@@ -84,6 +84,7 @@ internal data class LockOptions(
         .putBoolean("lyrics", lyrics).putBoolean("translation", translate)
         .putBoolean("compact_player", compact).putBoolean("lyric_clock", clock).putBoolean("lyric_keep", keep)
         .putInt("lyric_gap", gap).putInt("lyric_seconds", seconds).putBoolean("lyric_sweep", sweep)
+        .putBoolean("lyric_duet", duet)
         .putFloat("neighbor_size", neighborSize)
         .putInt("align", align).putFloat("size", size)
         .remove(if (remote) "demo" else "lock_demo")
@@ -105,6 +106,7 @@ internal data class LockOptions(
                 gap = p.getInt("lyric_gap", 22).coerceIn(4, 48),
                 seconds = p.getInt("lyric_seconds", 0).takeIf { it in holdTimes } ?: 0,
                 sweep = p.getBoolean("lyric_sweep", true),
+                duet = p.getBoolean("lyric_duet", true),
                 align = p.getInt("align", 0).coerceIn(0, 2), size = current,
                 neighborSize = p.getFloat("neighbor_size", surroundingDefault(current)).coerceIn(14f, 36f)
             )
@@ -637,6 +639,12 @@ private val alignLabels = listOf(R.string.lyrics_align_left, R.string.lyrics_ali
                 Section(R.string.lyrics_align)
                 Choices(alignLabels, s.align, listOf(Icons.AutoMirrored.Rounded.FormatAlignLeft, Icons.Rounded.FormatAlignCenter,
                     Icons.AutoMirrored.Rounded.FormatAlignRight)) { edit(s.copy(align = it)) }
+                Spacer(Modifier.height(12.dp))
+                Group {
+                    Setting(R.string.music_duet, Icons.Rounded.People, s.duet, R.string.music_duet_hint) {
+                        edit(s.copy(duet = it))
+                    }
+                }
                 Section(R.string.music_type_section)
                 SettingsCluster {
                     SliderRow(R.string.music_size, s.size, 18f..36f) { edit(s.copy(size = it)) }

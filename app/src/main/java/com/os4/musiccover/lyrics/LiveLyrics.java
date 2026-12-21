@@ -55,8 +55,11 @@ final class LiveLyrics {
         return start+(progress-whole)*Character.charCount(text.codePointAt(start));
     }
     static float highlight(LyricLine line,long position,long nextStart) {
+        return highlight(line,position,nextStart,line.end);
+    }
+    static float highlight(LyricLine line,long position,long nextStart,long leadEnd) {
         if (line.hasWords()) return line.sungChars((int)Math.max(0,Math.min(Integer.MAX_VALUE,position)));
-        long end=line.end>line.start ? line.end : nextStart;
+        long end=leadEnd>line.start ? leadEnd : nextStart;
         if (nextStart>line.start && nextStart<end) end=nextStart;
         long span=end-line.start;
         if (span<=0 || span>9500) span=Math.max(1100,Math.min(6500,line.text.codePointCount(0,line.text.length())*295));

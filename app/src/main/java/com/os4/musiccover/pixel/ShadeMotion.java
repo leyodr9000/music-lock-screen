@@ -78,6 +78,39 @@ final class ShadeMotion {
         }
     }
 
+    // Keep the previous compact layout throughout a credential transition. The
+    // grace period starts only AFTER the guard clears, if media is still rebinding.
+    static final class CompactCredential {
+        private boolean armed;
+        boolean holding;
+        int transitions;
+        private long missing=-1;
+
+        boolean frame(boolean eligible,boolean ready,boolean guarded,boolean rebinding,long now) {
+            if (eligible && armed && !ready) {
+                if (guarded) {
+                    if (!holding) transitions++;
+                    missing=-1;
+                    holding=true;
+                    return true;
+                }
+                if (holding && rebinding) {
+                    if (missing<0) missing=now;
+                    if (now-missing<500) return true;
+                }
+            }
+            armed=eligible && ready;
+            holding=false;
+            missing=-1;
+            return false;
+        }
+
+        // Only follow visible lock shortcuts. No pill over the password surface.
+        static float alpha(boolean passwordVisible,float shortcut) {
+            return passwordVisible || !(shortcut>0) ? 0 : Math.min(1,shortcut);
+        }
+    }
+
     // A fast QS fling can jump from the shade to zero pull while the carousel
     // is still being reparented. This gap belongs to the previously shown pill,
     // not the independent screen-on timer. Never hold a stock page on first bind.
@@ -118,6 +151,13 @@ final class ShadeMotion {
             start=missing=-1;
             expired++;
             return false;
+        }
+
+        void resumeCredential(float current,long now) {
+            start=current<1 ? now : -1;
+            last=now;
+            opacity=current;
+            painted=true;
         }
 
         boolean fading() { return start>=0; }
@@ -161,7 +201,7 @@ final class ShadeMotion {
     }
 
     // Motion ends at either the stock card or the bottom capsule. A capsule
-    // transition must never pass through the unfolded notification layout.
+    // transition keeps the player docked until the pill takes over.
     static float dockProgress(boolean mini,float open) {
         return mini ? 1f : open;
     }
@@ -180,10 +220,25 @@ final class ShadeMotion {
         return 1-curve(pull,0,MINI_FADE);
     }
 
-    static float miniPlayerAlpha(float reveal) { return curve(reveal,0f,.82f); }
-    static float miniRowsAlpha(float reveal) { return curve(reveal,.16f,.96f); }
-    static float miniOffsetDp(float reveal,boolean shelf) {
-        return (1-reveal)*(shelf ? 98f : 76f);
+    // Compact mode parks only the player. Crossfade the native list while the
+    // cover is clear of the stack, independent of the media container offset.
+    static float lockRowsAlpha(boolean compactEnabled,float open,float albumRows,float miniRows) {
+        if (!compactEnabled) return albumRows;
+        return Math.max(albumRows,miniRows*(1-curve(open,.04f,.34f)));
+    }
+
+    // Use the actual slot, including the stack divider. A pinned heads-up
+    // notification above the media row must not be moved off screen.
+    static int compactLift(float mediaTop,int height,float firstTop,float dp,float open,float pull) {
+        if (height<=0 || mediaTop<0 || !Float.isFinite(firstTop) || firstTop<mediaTop+height-1)
+            return 0;
+        float slot=Math.min(height+16*dp,firstTop-mediaTop);
+        return Math.round(slot*(1-curve(open,.04f,.28f))*(1-curve(pull,0,HANDOFF)));
+    }
+
+    static boolean maskReturningChild(String name,boolean mediaOnly) {
+        return name.endsWith(".MediaContainerView") || !mediaOnly &&
+                (name.endsWith("NotificationShelf") || name.endsWith("NotificationRow"));
     }
 
     // Velocity in pages/second. Commit a short fling, not a slow exploratory drag.

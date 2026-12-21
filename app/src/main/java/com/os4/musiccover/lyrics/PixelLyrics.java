@@ -75,10 +75,11 @@ public final class PixelLyrics {
             case LyricSource.SRC_KUWO -> "Kuwo";
             default -> loading ? "waiting" : "none";
         };
-        return "lyrics="+src+" lines="+lines.size()+" online="+online+" bridge="+LyriconSource.status(player,lookupTrack)
+        return "lyrics="+src+" lines="+lines.size()+" duet="+duet.enabled()+" rightRows="+duet.rightCount+" online="+online+" bridge="+LyriconSource.status(player,lookupTrack)
                 +" player="+LyricTrace.player(player)+" mediaId="+LyricTrace.idKind(lookupTrack==null ? null : lookupTrack.mediaId)
                 +" sessionPayload="+(payload!=null && !payload.isBlank())+" liveLine="+(live.index()>=0);
     }
+    private DuetTiming duet = DuetTiming.EMPTY;
     private List<LyricLine> lines = Collections.emptyList();
     private final LiveLyrics live=new LiveLyrics();
     private boolean loading, online, translate, translated;
@@ -126,6 +127,7 @@ public final class PixelLyrics {
                 main.removeCallbacks(lookup);
                 loading = false;
                 lines = Collections.emptyList();
+                duet = DuetTiming.EMPTY;
                 translated = false;
                 sourceId=0;
                 payload = null;
@@ -183,6 +185,7 @@ public final class PixelLyrics {
                 if (version != generation || attached != this) return;
                 if (!result.isEmpty() || lines.isEmpty()) {
                     lines=result;
+                    duet=DuetTiming.of(result);
                     sourceId=result.isEmpty() ? 0 : source;
                 }
                 loading = false;
@@ -223,9 +226,15 @@ public final class PixelLyrics {
         return translate && i>=0 && i<lines.size() && lines.get(i).translation!=null
                 ? lines.get(i).translation : "";
     }
-    public float highlight(int i, long ms) {
+    public boolean hasDuet() { return duet.enabled(); }
+    public int alignment(int i,int fallback) { return duet.alignment(i,fallback); }
+    public int otherVoice(int latest,long ms) { return duet.otherVoice(latest,ms); }
+    public boolean singing(int i,long ms) { return duet.singing(i,ms); }
+
+    public float highlight(int i, long ms, boolean split) {
         if (lines.isEmpty()) return live.highlight(ms);
         if (i<0 || i>=lines.size()) return 0;
+        if (split && duet.enabled()) return duet.highlight(i,ms);
         return LiveLyrics.highlight(lines.get(i),ms,i+1<lines.size() ? lines.get(i+1).start : -1);
     }
 }
