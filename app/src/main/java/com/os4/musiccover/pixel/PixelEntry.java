@@ -16,7 +16,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import io.github.libxposed.api.XposedModule;
 
-/** Pixel and PixelOS 17. Never install the vendor-specific feature registry in this process. */
+/** Pixel Android 16/17 and PixelOS 17. Never install the vendor-specific feature registry in this process. */
 public final class PixelEntry extends XposedModule {
     static final String TAG = "HMC-Pixel";
     static final String HOST = "com.android.systemui";
@@ -34,6 +34,11 @@ public final class PixelEntry extends XposedModule {
                 @Override public void onReceive(Context c, Intent intent) {
                     if (!isOrderedBroadcast() || !action.equals(intent.getAction())
                             || !BuildConfig.APPLICATION_ID.equals(getSentFromPackage())) return;
+                    if (intent.getBooleanExtra("fingerprintOnly",false)) {
+                        try { setResultData(host==null || host.closed ? "unknown" : host.guard.status()); }
+                        catch (RuntimeException ignored) { setResultData("unknown"); }
+                        return;
+                    }
                     setResultData("Music Lock Screen "+BuildConfig.VERSION_NAME
                             +" / "+(scene!=null ? "Scene" : "View")+" / API "+Build.VERSION.SDK_INT
                             +" / "+Build.MODEL+"\n"+(scene==null ? "" : scene.diagnostics()+"\n")
@@ -123,6 +128,12 @@ public final class PixelEntry extends XposedModule {
         }
     }
 
+    // Only the appearance handoff may ignore a late dreaming/dozing flag.
+    boolean wakingLock() throws IllegalAccessException {
+        Object s=status;
+        return scene==null && s!=null && state.getInt(s)==1 && keyguardPresent();
+    }
+
     boolean lockSurface() throws IllegalAccessException {
         Object k=keyguard,s=status;
         return scene==null && k!=null && s!=null && state.getInt(s)==1
@@ -200,8 +211,9 @@ public final class PixelEntry extends XposedModule {
     }
 
     @Override public void onPackageLoaded(PackageLoadedParam p) {
-        if (installed || !HOST.equals(p.getPackageName()) || !HOST.equals(Application.getProcessName())
-                || Build.VERSION.SDK_INT != 37) return;
+        PixelPlatform platform=PixelPlatform.forSdk(Build.VERSION.SDK_INT);
+        if (installed || platform==PixelPlatform.UNSUPPORTED || !HOST.equals(p.getPackageName())
+                || !HOST.equals(Application.getProcessName())) return;
         installed = true;
         try {
             com.os4.musiccover.Xp.attach(this);
@@ -209,13 +221,27 @@ public final class PixelEntry extends XposedModule {
             Class<?> k = loader.loadClass(HOST+".statusbar.policy.KeyguardStateControllerImpl");
             Class<?> s = loader.loadClass(HOST+".statusbar.StatusBarStateControllerImpl");
             Class<?> root;
-            try {
-                root=loader.loadClass(HOST+".scene.ui.view.SceneWindowRootView");
-                loader.loadClass(HOST+".media.remedia.ui.compose.MediaKt");
-                scene=new SceneMedia(loader);
-            } catch (ClassNotFoundException legacy) {
-                root=loader.loadClass(HOST+".shade.NotificationShadeWindowView");
+            if (platform==PixelPlatform.VIEW_ONLY) {
+                root=platform.viewRoot(loader);
+                root.getDeclaredMethod("dispatchTouchEvent",android.view.MotionEvent.class);
+            } else {
+                try {
+                    root=loader.loadClass(HOST+".scene.ui.view.SceneWindowRootView");
+                    loader.loadClass(HOST+".media.remedia.ui.compose.MediaKt");
+                    scene=new SceneMedia(loader);
+                } catch (ClassNotFoundException legacy) {
+                    root=platform.viewRoot(loader);
+                }
             }
+            // Verify keyguard and PIN state before hooking even optional components.
+            showing = field(k,"mShowing");
+            occluded = field(k,"mOccluded");
+            going = field(k,"mKeyguardGoingAway");
+            fading = field(k,"mKeyguardFadingAway");
+            pin = BouncerState.resolve(k);
+            state = field(s,"mState");
+            dozing = field(s,"mIsDozing");
+            dreaming = field(s,"mIsDreaming");
             try {
                 Class<?> controller=loader.loadClass(HOST+".shade.NotificationShadeWindowControllerImpl");
                 windowState=field(controller,"mCurrentState");
@@ -259,14 +285,6 @@ public final class PixelEntry extends XposedModule {
                     return result;
                 });
             } catch (Throwable absent) { Log.w(TAG,"Media card artwork unavailable",absent); }
-            showing = field(k,"mShowing");
-            occluded = field(k,"mOccluded");
-            going = field(k,"mKeyguardGoingAway");
-            fading = field(k,"mKeyguardFadingAway");
-            pin = BouncerState.resolve(k);
-            state = field(s,"mState");
-            dozing = field(s,"mIsDozing");
-            dreaming = field(s,"mIsDreaming");
             for (Constructor<?> c : k.getDeclaredConstructors()) hook(c).intercept(chain -> {
                 Object result = chain.proceed();
                 keyguard = chain.getThisObject();
@@ -337,7 +355,8 @@ public final class PixelEntry extends XposedModule {
                     return chain.proceed();
                 });
             } catch(Throwable t) { Log.w(TAG,"Page tap unavailable",t); }
-            com.os4.musiccover.Xp.log(scene==null ? "[HMC-Pixel] PixelOS View hooks" : "[HMC-Pixel] Pixel Scene hooks");
+            com.os4.musiccover.Xp.log("[HMC-Pixel] "+(scene==null ? "View" : "Scene")
+                    +" hooks API "+Build.VERSION.SDK_INT);
         } catch (Throwable failure) { Log.e(TAG,"unsupported SystemUI",failure); }
     }
 
@@ -368,6 +387,8 @@ public final class PixelEntry extends XposedModule {
             if (probe!=null) probe.watch(root);
         } catch (Throwable failure) {
             if (host != null) host.close();
+            report.add(android.os.SystemClock.elapsedRealtime(),"attach-failed-"+failure.getClass().getSimpleName(),
+                    -1,-1,0,false,false);
             Log.e(TAG,"host unavailable",failure);
         }
     }

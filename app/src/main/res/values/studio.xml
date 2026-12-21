@@ -32,6 +32,15 @@
     <string name="music_full_shade">完整通知栏</string>
     <string name="music_half_hint">播放器上移，在锁屏内显示通知。再次点击即可收起。</string>
     <string name="music_full_hint">直接展开系统通知栏，上滑返回锁屏。</string>
+    <string name="music_fingerprint">指纹图标</string>
+    <string name="music_fp_default">默认</string>
+    <string name="music_fp_icon">仅图标</string>
+    <string name="music_fp_hidden">隐藏</string>
+    <string name="music_fingerprint_hint">仅在封面和歌词页生效。隐藏后仍可按原位置解锁，指纹区域不会触发播放卡。</string>
+    <string name="music_fp_external">检测到自定义指纹样式</string>
+    <string name="music_fp_skip">已跳过</string>
+    <string name="music_fp_conflict">检测到指纹样式已被更改。保留现有样式，不再取色或隐藏，防误触仍生效。</string>
+    <string name="music_fp_unsupported">当前系统无法单独控制指纹图层，已保留原样。</string>
     <string name="music_compact">收起为迷你播放胶囊</string>
     <string name="music_clock">时钟跟随封面取色</string>
     <string name="music_clock_hint">收起音乐后恢复系统颜色</string>

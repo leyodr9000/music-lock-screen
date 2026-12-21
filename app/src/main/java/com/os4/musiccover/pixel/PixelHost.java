@@ -33,6 +33,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     private int retries;
     private long resumeAt;
     private String sceneReason="";
+    private String viewWait="";
     String lastDecision="not-drawn";
     private final Runnable retrySession=this::retryScene;
     private int sensorId;
@@ -40,6 +41,8 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     final PixelArtwork backdrop;
     final LyricScreen screen;
     final PixelDock dock;
+    final FingerprintGuard guard;
+    int fingerprintStyle;
     final CoverSwitch coverSwitch;
     final MiniPlayer mini;
     boolean compactEnabled, fullShade;
@@ -87,6 +90,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         backdrop=new PixelArtwork(this);
         screen=new LyricScreen(backdrop);
         dock=new PixelDock(this);
+        guard=new FingerprintGuard(this);
         coverSwitch=new CoverSwitch(this);
         mini=entry.scene==null ? new MiniPlayer(this) : null;
         motion=new PixelMotion(this);
@@ -133,6 +137,8 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             lyrics=prefs.getBoolean("lyrics",true);
             fullShade=prefs.getBoolean("notification_full_shade",false);
             compactEnabled=mini!=null && prefs.getBoolean("compact_player",true);
+            int requested=prefs.getInt("fingerprint_style",0);
+            fingerprintStyle=requested==1 || requested==2 ? requested : 0;
             albumClock=prefs.getBoolean("lyric_clock",true);
             gap=Math.max(4,Math.min(48,prefs.getInt("lyric_gap",22)));
             holdSeconds=Math.max(0,Math.min(1800,prefs.getInt("lyric_seconds",0)));
@@ -188,7 +194,18 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         }
     }
 
-    private String imageSource="none";
+    private final MissingCover tile=new MissingCover();
+    private Bitmap missingCover;
+    private String imageSource="none",candidateSource="none";
+
+    private boolean realArt() {
+        return image!=null && image!=missingCover && !image.isRecycled();
+    }
+
+    boolean tileChanged(Bitmap previous) {
+        return missingCover!=null && previous!=image && (previous==missingCover || image==missingCover);
+    }
+
     private int bestEdge;
 
     private Bitmap sharper(Bitmap current,Bitmap candidate,String source) {
@@ -196,13 +213,13 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         int w=candidate.getWidth(),h=candidate.getHeight();
         if (!DockGeometry.upgrade(bestEdge,w,h)) return current;
         bestEdge=Math.min(w,h);
-        imageSource=source;
+        candidateSource=source;
         return candidate;
     }
 
     private Bitmap artwork(MediaMetadata m) {
         bestEdge=0;
-        imageSource="none";
+        candidateSource="none";
         if (m==null) return null;
         Bitmap art=sharper(null,m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART),"album");
         art=sharper(art,m.getBitmap(MediaMetadata.METADATA_KEY_ART),"art");
@@ -213,9 +230,11 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     String diagnostics() {
         try {
             Bitmap art=image;
-            return resolver.diagnostics()+" cover="+imageSource+" "
+            return "enabled="+lyrics+" "+resolver.diagnostics()+" cover="+imageSource+" "
                     +(art==null || art.isRecycled() ? "none" : art.getWidth()+"x"+art.getHeight())
-                    +" "+dock.palette.diagnostics()+" clockSetting="+albumClock+" "+dock.alignment();
+                    +" wakeFrames="+wakeFrames+" "+dock.palette.diagnostics()+" clockSetting="+albumClock+" "+dock.alignment()+guard.diagnostics()
+                    +" shadeGaps="+shadeReturn.gaps+" miniGaps="+miniReturn.gaps
+                    +" miniEarly="+miniReturn.early+" miniExpired="+miniReturn.expired+resolver.history();
         } catch (Throwable t) { return "media-diagnostics-unavailable"; }
     }
 
@@ -305,8 +324,10 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             // reset the layout while the same session is between two tracks.
             // SystemUI applies the new label asynchronously. Commit the artwork
             // when that same card binds it, whichever callback arrived first.
+            boolean sameTrack=same && song.equals(next) && artist.equals(selected.artist);
             boolean incomplete=missing && score<=3
-                    || same && (incoming==null || next.isEmpty() || !next.equals(preferred) && selectedToken==null);
+                    || TrackChange.waitForArt(sameTrack,realArt(),incoming!=null)
+                    || same && (next.isEmpty() || !next.equals(preferred) && selectedToken==null);
             waitingForTrack=keep && incomplete && holdTrack();
             if (waitingForTrack) return;
             if (entry.scene!=null) {
@@ -336,7 +357,13 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             String live=lyrics && m!=null ? selected.liveLine(m.getString(MediaMetadata.METADATA_KEY_TITLE),
                     m.getString(MediaMetadata.METADATA_KEY_ARTIST)) : null;
             resolver.bind(lyrics && m!=null ? best : null,m,song+"|"+artist+"|"+duration,online,translation,
-                    live,position(SystemClock.elapsedRealtime()));
+                    live,position(SystemClock.elapsedRealtime()),playback==null ? -1 : playback.getState());
+            imageSource=candidateSource;
+            if (TrackChange.useTile(best!=null && playback!=null,!song.isEmpty(),incoming!=null)) {
+                missingCover=tile.get(root.getContext());
+                incoming=missingCover;
+                imageSource="placeholder";
+            }
             image=incoming;
             long colorStart=SystemClock.elapsedRealtime();
             // Re-reading metadata after a shade transition can produce a new
@@ -344,8 +371,8 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             // session or track change, never on bitmap object identity.
             boolean changed=!oldSong.equals(song) || !oldArtist.equals(artist);
             if (!same || changed || image==null) albumTinted=false;
-            if (visible && motion.open>0 && old!=image && changed)
-                backdrop.changeArt(old,image,colorStart,track.takeDirection(SystemClock.uptimeMillis()));
+            if (visible && motion.open>0 && old!=image && (changed || tileChanged(old)))
+                backdrop.changeArt(old,image,colorStart,changed ? track.takeDirection(SystemClock.uptimeMillis()) : 0);
             dock.palette.updateArt(image,colorStart);
             updateLyrics();
         } catch (Throwable t) { fail(t); }
@@ -356,11 +383,14 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         // alone cannot tell us that it is still in the keyguard notification stack.
         View scroll=nativeCard!=null && nativeCard.isAttachedToWindow() && nativeCard.isShown()
                 ? nativeCard : root.findViewById(scrollerId);
-        if (scroll==null || !scroll.isShown() || !(scroll.getParent() instanceof FrameLayout)) return false;
+        if (scroll==null) { viewWait="no-scroller"; return false; }
+        if (!scroll.isShown()) { viewWait="scroller-hidden"; return false; }
+        if (!(scroll.getParent() instanceof FrameLayout)) { viewWait="scroller-parent"; return false; }
         View ancestor=scroll;
         while (ancestor!=null && !ancestor.getClass().getName().endsWith(".MediaContainerView"))
             ancestor=ancestor.getParent() instanceof View ? (View)ancestor.getParent() : null;
-        if (ancestor==null || !ancestor.isShown()) return false;
+        if (ancestor==null) { viewWait="no-container"; return false; }
+        if (!ancestor.isShown()) { viewWait="container-hidden"; return false; }
         if (scroll==nativeCard && ancestor==mediaContainer && scroll.getParent()==parent) return true;
         restorePosition();
         dock.tonePlayer(null);
@@ -412,11 +442,13 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         SceneMedia scene=entry.scene;
         String reason=!show ? sceneReason : !content ? "no-content" : wallpaper ? "collapsed"
                 : matchedByLabel ? "shown-by-label" : "shown";
+        // Keep the transition gate stable; diagnostics may distinguish each missing View.
+        if (!show && scene==null && "native-card".equals(reason)) reason="native-card/"+viewWait;
         lastDecision=reason;
         int count=scene==null ? -1 : scene.count;
         int current=scene==null ? -1 : scene.current;
         String line=entry.report.add(SystemClock.elapsedRealtime(),reason,count,current,
-                players.size(),image!=null,hasWords());
+                players.size(),realArt(),hasWords());
         if (line!=null) Xp.log("[HMC-Pixel] "+line);
     }
 
@@ -439,13 +471,13 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         return tintHandoff.keep(shade,!shade && entry.locked(),SystemClock.uptimeMillis());
     }
     float dockProgress() { return ShadeMotion.dockProgress(compactEnabled,motion.open); }
-    boolean compact() { return compactEnabled && wallpaper && motion.open==0 && pull==0; }
+    boolean compact() { return ShadeMotion.compactPage(compactEnabled,wallpaper,motion.open); }
 
     boolean allowed() throws Exception {
         pull=entry.pull();
         if (closed || !enabled) { sceneReason="disabled"; return false; }
         String blocked=entry.lockBlock();
-        if (blocked!=null) { sceneReason=entry.scene==null ? "keyguard" : blocked; return false; }
+        if (blocked!=null) { sceneReason=blocked; return false; }
         if (pull>=ShadeMotion.HANDOFF) { sceneReason="shade"; return false; }
         if (bouncerShowing()) { sceneReason="bouncer"; return false; }
         if (!root.isShown() || root.getDisplay()==null || root.getDisplay().getState()!=Display.STATE_ON) {
@@ -456,8 +488,10 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         if (entry.scene!=null) return sceneAllowed();
         sceneReason="native-card";
         if (!findCard()) return false;
+        viewWait="clipped";
         if (!mini.parked() && (!nativeCard.getGlobalVisibleRect(bounds)
                 || bounds.height()<nativeCard.getHeight()*.7f)) return false;
+        viewWait="no-title";
         View previousPage=motion.centeredPage;
         TextView centered=motion.page();
         if (motion.sliding && visible) return active!=null && playback!=null;
@@ -469,6 +503,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
                 && (compact() || !wallpaper && samePage);
         if (centered==null || centered.getText()==null) return canWait && holdTrack();
         title=centered;
+        viewWait="session";
         if (!preferred.contentEquals(title.getText())) {
             preferred=title.getText().toString();
             main.removeCallbacks(selectPage);
@@ -490,6 +525,12 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         return !closed && !visible && (wakingRow!=null || exitRow!=null);
     }
     private boolean wakeArmed;
+    private final WakeAppearance wakeAppearance=new WakeAppearance();
+    private PowerManager power;
+    boolean wakeWash;
+    private int wakeFrames;
+    private boolean pendingFingerprint;
+    private boolean carryingAppearance;
     private View wakingRow;
     private float rowAlpha;
     private long wakeDeadline;
@@ -499,7 +540,34 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
 
     private long washStart;
     private float washAlpha;
-    boolean credentialWash;
+    boolean credentialWash,shadeWash;
+    private final ShadeMotion.Return shadeReturn=new ShadeMotion.Return();
+
+    final ShadeMotion.CompactReturn miniReturn=new ShadeMotion.CompactReturn();
+
+    private boolean returningToMini(boolean miniPage,boolean ready) throws IllegalAccessException {
+        boolean eligible=miniPage && enabled && active!=null && playback!=null
+                && root.isShown() && root.getDisplay()!=null && root.getDisplay().getState()==Display.STATE_ON
+                && root.getWidth()<=root.getHeight() && !bouncerShowing();
+        boolean shade=eligible && !ready && (entry.lockedShade() || "shade".equals(sceneReason));
+        // allowed() only reports native-card after all lockscreen checks pass.
+        return miniReturn.frame(eligible && (ready || shade || "native-card".equals(sceneReason)),
+                ready,shade,pull,SystemClock.uptimeMillis());
+    }
+
+    private boolean returningFromShade(boolean stage) throws IllegalAccessException {
+        boolean eligible=enabled && !wallpaper && style!=2 && image!=null && !image.isRecycled()
+                && active!=null && playback!=null && !credentialWash && root.isShown()
+                && root.getDisplay()!=null && root.getDisplay().getState()==Display.STATE_ON
+                && root.getWidth()<=root.getHeight() && !bouncerShowing();
+        boolean shade=eligible && !stage && entry.lockedShade();
+        boolean holding=shadeReturn.frame(eligible && (stage || shade || entry.locked()),stage,shade,pull,
+                SystemClock.uptimeMillis());
+        boolean wash=holding && !stage && shadeReturn.wash>0;
+        if (wash!=shadeWash) { shadeWash=wash; backdrop.invalidate(); }
+        if (holding && shadeReturn.animating) root.postInvalidateOnAnimation();
+        return holding;
+    }
 
     // Keep only the already blurred, non-interactive background below the system
     // scrim. All music views and gestures release immediately at the PIN boundary.
@@ -591,11 +659,49 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         if (wakingRow.getTransitionAlpha()!=0f) wakingRow.setTransitionAlpha(0f);
     }
 
+    // The first interactive lock frame may precede the media container, and
+    // SystemUI can still report dreaming. Never authorize content or input here.
+    private boolean wakingAlbum(boolean show,boolean art) throws IllegalAccessException {
+        if (mini==null) return false;
+        boolean eligible=!show && wakeArmed && enabled && !wallpaper && active!=null && playback!=null
+                && (art || hasWords()) && pull==0 && root.isShown() && root.getDisplay()!=null
+                && root.getWidth()<=root.getHeight() && !credentialWash && exitRow==null
+                && entry.wakingLock() && !bouncerShowing() && !entry.inQuickSettings();
+        if (eligible && power==null) power=root.getContext().getSystemService(PowerManager.class);
+        // A non-AOD fingerprint can be drawn before the power service publishes
+        // interactive=true. Keep its style without drawing any content in that gap.
+        boolean on=eligible && root.getDisplay().getState()==Display.STATE_ON;
+        // Match guardWake: a powered panel can still be in the dreaming transition.
+        // Never release the fingerprint early while its matching row is held.
+        boolean ready=on && entry.lockSurface();
+        boolean interactive=ready || eligible && power!=null && power.isInteractive();
+        pendingFingerprint=eligible && !interactive && fingerprintStyle!=0;
+        boolean carry=wakeAppearance.frame(eligible,interactive,ready,SystemClock.uptimeMillis());
+        if (carryingAppearance && !carry && !show)
+            Log.d(TAG,"wake interrupted gate="+sceneReason+" eligible="+eligible+" interactive="+interactive
+                    +" ready="+ready+" row="+(wakingRow!=null)+" "+entry.lockFlags());
+        carryingAppearance=carry;
+        if (carry) {
+            wakeFrames++;
+            // A powered-down display needs no animation loop.
+            if (on) root.postInvalidateOnAnimation();
+        }
+        return carry;
+    }
+
     @Override public boolean onPreDraw() {
         if (closed) return true;
         try {
+            dock.releaseReturningRows();
             if (entry.probe!=null) entry.probe.frame();
             boolean show=allowed();
+            // The lock container can return before the scroller is measurable.
+            // Keep the QS carousel itself and the open notification list untouched.
+            if (mini!=null) dock.compactContainer(!show && compact() && enabled && wakeArmed
+                    && active!=null && playback!=null && (style!=2 && image!=null || hasWords())
+                    && pull>0 && pull<1 && root.isShown() && root.getDisplay()!=null
+                    && root.getDisplay().getState()==Display.STATE_ON && root.getWidth()<=root.getHeight()
+                    && entry.locked() && !bouncerShowing());
             if (entry.scene==null) {
                 handOffWash(show);
                 if (wakingRow!=null && (show || !entry.keyguardPresent())) restoreWakeRow();
@@ -630,7 +736,8 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
                 if (!show) { motion.reset(); resetTrack(); }
                 else if (mini!=null) dock.resumeShortcuts();
                 visible=show;
-                Log.i(TAG,"lock="+show+" art="+(image!=null)+" state="+(playback==null?-1:playback.getState()));
+                Log.i(TAG,"lock="+show+" art="+(image!=null)+" state="+(playback==null?-1:playback.getState())
+                        +" wakeFrames="+wakeFrames+" gate="+(show?"ready":sceneReason));
             }
             dock.bindArtist(show && !motion.sliding && song.equals(preferred) ? title : null);
             dock.tonePlayer(show ? nativeCard : null);
@@ -638,30 +745,47 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             reportState(show,art || hasWords());
             if (!show) fingerDown=false;
             boolean stage=show && (motion.open>0 || !wallpaper) && (art || hasWords());
-            boolean compact=show && compact() && (art || hasWords());
+            boolean miniPage=compact() && (art || hasWords());
+            boolean compact=show && miniPage;
+            boolean compactGap=mini!=null && returningToMini(miniPage,compact);
             if (show && mini!=null) wakeArmed=stage || compact;
+            boolean returning=wakingAlbum(show,art);
+            boolean returningShade=mini!=null && returningFromShade(stage);
+            boolean wash=returning && art && !image.isRecycled();
+            if (wakeWash!=wash) { wakeWash=wash; backdrop.invalidate(); }
             boolean switching=stage && compactEnabled && motion.open<1 && pull==0;
             if (mini!=null) {
-                if (!compact && !switching) mini.hide();
+                if (stage && !switching) mini.hide();
                 if (switching) mini.restore();
             }
             if (stage) {
+                if (fingerprint==null || !fingerprint.isAttachedToWindow()) fingerprint=root.findViewById(sensorId);
+                guard.prepare(FingerprintStyle.onAlbum(wallpaper,dock.rowsOpen(),entry.scene==null,pull));
                 arrange();
+                guard.place();
+                backdrop.present(!wallpaper && !dock.rowsOpen());
                 if (switching) mini.bind(false);
             }
             else if (compact) {
+                guard.reset();
                 restoreCard();
                 dock.protectSensor(false);
                 dock.layoutLimit(root.getHeight(),backdrop.dp);
                 mini.bind(true);
-            } else restorePosition();
+            } else {
+                boolean reattaching=returningShade && shadeReturn.maskRows;
+                restorePosition(returning || reattaching,pendingFingerprint,compactGap);
+                // The current stack can differ from the one saved before the
+                // fling. Mask its direct children until bind(true) parks the row.
+                if (reattaching || compactGap) dock.hideReturningRows();
+                if (compactGap) {
+                    // The session is live but the native carrier is not. Draw
+                    // the same pill without moving the carousel or taking input.
+                    mini.bind(true);
+                    root.postInvalidateOnAnimation();
+                }
+            }
             // Lyrics and folded notification rows share the same album palette as the cover.
-            // The native clock and shortcuts can be drawn before the media
-            // carousel is ready. Only pre-tint a previously active lock page
-            // while the original media row is masked and the display is on.
-            boolean returning=!show && wakingRow!=null && wakeArmed && !wallpaper && art
-                    && root.getDisplay()!=null && root.getDisplay().getState()==Display.STATE_ON
-                    && entry.lockSurface();
             boolean albumPage=(stage || returning) && !wallpaper && image!=null;
             if (returning && !albumTinted) dock.resumeShortcuts();
             if (returning || !holdShadeTint(show)) {
@@ -669,7 +793,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
                 dock.palette.bindClock(stage || returning,albumPage && albumClock);
                 if (show || returning) dock.palette.frame();
                 if (mini!=null) {
-                    boolean tint=DockColors.tintShortcuts(albumPage,art,pull);
+                    boolean tint=DockColors.tintShortcuts(albumPage || stage && motion.open>0,art,pull);
                     dock.tintShortcuts(tint);
                     albumTinted=tint;
                 }
@@ -678,15 +802,25 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
                 mini.fadeCard(switching);
                 dock.coverBackground(stage && art);
             }
+            dock.tintShelf(show && (stage || compact) && image!=null);
             coverSwitch.bind(show && !compact && (art || hasWords()),!wallpaper);
             if (stage) {
                 if (motion.exit>0) coverSwitch.setAlpha(coverSwitch.getAlpha()*(1-motion.exit));
-                backdrop.setAlpha(PixelMotion.range(motion.open,0,.84f)*ShadeMotion.background(pull)*(1-.28f*motion.exit));
-                backdrop.shade(pull);
+                // The artwork and text already fade independently in PixelArtwork.
+                // Do not also fade the blurred base into the lock-screen wallpaper.
+                float alpha=mini!=null && art && !wallpaper ? 1 : ShadeMotion.background(pull);
+                if (returningShade) alpha=Math.max(alpha,shadeReturn.wash);
+                backdrop.setAlpha(PixelMotion.range(motion.open,0,.84f)*alpha*(1-.28f*motion.exit));
+                backdrop.shade(returningShade ? Math.max(pull,.205f*(1-shadeReturn.content)) : pull);
+            } else {
+                backdrop.clearTransition();
+                if (wakeWash) backdrop.setAlpha(1);
+                else if (shadeWash) backdrop.setAlpha(shadeReturn.wash);
             }
-            else backdrop.clearTransition();
-            int bg=stage || credentialWash ? View.VISIBLE : View.INVISIBLE;
+            int bg=stage || credentialWash || shadeWash || wakeWash ? View.VISIBLE : View.INVISIBLE;
             if (backdrop.getVisibility()!=bg) backdrop.setVisibility(bg);
+            if (stage && !wallpaper && sceneContent>.98f && motion.open>.98f && pull==0)
+                dock.rememberSensor();
             if (entry.probe!=null) entry.probe.layout(this,show);
             boolean reading=keepLyrics && show && sceneContent>.98f && !wallpaper && lyrics && (wordsPage || style==2 || image==null);
             screen.update(reading,stage && hasWords() && motion.open>.84f && pull==0
@@ -714,7 +848,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         if (!warned) {
             warned=true;
             Log.e(TAG,"returning to stock UI",t);
-            entry.report.add(SystemClock.elapsedRealtime(),"host-closed",-1,-1,players.size(),image!=null,false);
+            entry.report.add(SystemClock.elapsedRealtime(),"host-closed",-1,-1,players.size(),realArt(),false);
             Xp.w("[HMC-Pixel] host closed "+t.getClass().getSimpleName());
             main.post(this::close);
         }
@@ -733,6 +867,8 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         backdrop.clearTransition();
         coverSwitch.detach();
         if (mini!=null) mini.detach();
+        guard.close();
+        dock.releaseReturningRows();
         dock.close();
         resolver.close();
         try { Gen.unpreDraw(root,this); } catch(Throwable ignored) {}
@@ -741,7 +877,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         try { Gen.unactiveSessionsListener(sessions,listListener); } catch(Throwable ignored) {}
         unbind();
         try { root.removeView(backdrop); } catch(Throwable ignored) {}
-        active=null; image=null; main.removeCallbacksAndMessages(null);
+        active=null; image=missingCover=null; main.removeCallbacksAndMessages(null);
     }
     @Override public void onViewAttachedToWindow(View v) {}
     @Override public void onViewDetachedFromWindow(View v) { close(); }
@@ -771,7 +907,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             }
             int distance=sceneLayout.travel;
             int dy=Math.round(dock.shift(distance)*motion.open);
-            int radius=dy==0 ? 0 : Math.max(sceneSensor.width(),sceneSensor.height())/2+Math.round(4*dp);
+            int radius=dy==0 || !guard.cutout() ? 0 : Math.max(sceneSensor.width(),sceneSensor.height())/2+Math.round(4*dp);
             scene.move(dy,sceneBounds,sceneSensor,radius);
             float opacity=dock.sceneContent();
             if (distance>0) opacity*=PixelMotion.range(scene.applied()/(float)distance,.37f,.94f);
@@ -783,7 +919,6 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             }
             return;
         }
-        if (fingerprint==null || !fingerprint.isAttachedToWindow()) fingerprint=root.findViewById(sensorId);
         if (smart==null || !smart.isAttachedToWindow()) {
             if (smartFading && smart!=null) smart.setTransitionAlpha(smartAlpha);
             smartFading=false;
@@ -851,10 +986,16 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         movedCard=null;
     }
 
-    void restorePosition() {
-        if (mini!=null) mini.hide();
+    void restorePosition() { restorePosition(false,false,false); }
+
+    private void restorePosition(boolean returning,boolean pending,boolean keepPill) {
+        if (returning || pending) {
+            if (fingerprint==null || !fingerprint.isAttachedToWindow()) fingerprint=root.findViewById(sensorId);
+            guard.prewarm(returning);
+        } else guard.reset();
+        if (mini!=null && !keepPill) mini.hide();
         if (entry.scene!=null) entry.scene.resetPosition();
-        dock.restore();
+        dock.restore(keepPill);
         restoreCard();
         if (shiftedSmart && smart!=null && smart.getLeft()==appliedX)
             smart.offsetLeftAndRight(originalX-appliedX);
@@ -864,7 +1005,18 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     }
 
     void observe(MotionEvent event) throws Exception {
-        if (compact() || closed || !visible || pull>0 || !entry.locked() || entry.inQuickSettings() || bouncerShowing()) { fingerDown=false; return; }
+        if (closed || !visible || pull>0 || !entry.locked() || entry.inQuickSettings() || bouncerShowing()
+                || dock.observesRow(event) || compact()) {
+            backdrop.touch(false);
+            fingerDown=false;
+            return;
+        }
+        // Native dispatch continues. Only skip our own synthetic tap feedback in this area.
+        if (event.getActionMasked()==MotionEvent.ACTION_DOWN && guard.hit(event)) {
+            fingerDown=false;
+            backdrop.touch(false);
+            return;
+        }
         motion.observe(event);
         int action=event.getActionMasked();
         float x=event.getX(),y=event.getY();
@@ -872,16 +1024,21 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             if (keepLyrics && !wallpaper && words()) screen.touch();
             fingerDown=sceneContent>.98f && event.getPointerCount()==1 && y>stageTop && y<stageBottom &&
                 x>root.getWidth()*.08f && x<root.getWidth()*.92f && !wallpaper;
+            backdrop.touch(fingerDown);
             if (fingerDown) { tapX=x; tapY=y; }
             return;
         }
-        if (!fingerDown || sceneContent<=.98f) { fingerDown=false; return; }
+        if (!fingerDown || sceneContent<=.98f) { backdrop.touch(false); fingerDown=false; return; }
         if (event.getPointerCount()!=1 || action==MotionEvent.ACTION_CANCEL
                 || Math.abs(x-tapX)>12*backdrop.dp || Math.abs(y-tapY)>12*backdrop.dp) fingerDown=false;
+        if (!fingerDown || action==MotionEvent.ACTION_UP) backdrop.touch(false);
         if (action!=MotionEvent.ACTION_UP || !fingerDown) return;
         fingerDown=false;
         if (event.getEventTime()-event.getDownTime()>350) return;
-        if (lyrics && style!=2 && image!=null) wordsPage=!wordsPage;
+        if (lyrics && style!=2 && image!=null) {
+            wordsPage=!wordsPage;
+            if (wordsPage) resolver.frame("requested");
+        }
         else motion.expand(false);
         backdrop.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         updateLyrics();

@@ -1,5 +1,5 @@
 """Report declared SystemUI classes and selected methods from a local APK, no device changes."""
-import struct, sys, zipfile, re
+import argparse, struct, sys, zipfile, re, subprocess
 
 def scan(d,base):
     def u(i): return struct.unpack_from('<I', d, i)[0]
@@ -67,7 +67,15 @@ touch='dispatchTouchEvent(Landroid/view/MotionEvent;)Z'
 view={
     controller:['mPrimaryBouncerShowing Z'],
     legacy:['onAttachedToWindow()V',touch],
-    ui+'shade.QuickSettingsControllerImpl':['mExpansionHeight F','mMinExpansionHeight I','mMaxExpansionHeight I']
+    ui+'shade.QuickSettingsControllerImpl':['mExpansionHeight F','mMinExpansionHeight I','mMaxExpansionHeight I',
+        'mLockscreenShadeTransitionController Lcom/android/systemui/statusbar/LockscreenShadeTransitionController;'],
+    ui+'statusbar.LockscreenShadeTransitionController':['goToLockedShade(Landroid/view/View;Z)V'],
+    ui+'statusbar.notification.stack.MediaContainerView':['parent Lcom/android/systemui/statusbar/notification/row/ExpandableView;'],
+    ui+'media.controls.ui.view.MediaScrollView':['parent Landroid/widget/HorizontalScrollView;'],
+    ui+'statusbar.notification.SourceType$Companion$from$1':['from(Ljava/lang/String;)Lcom/android/systemui/statusbar/notification/SourceType$Companion$from$1;'],
+    ui+'statusbar.notification.Roundable':['requestRoundness(FFLcom/android/systemui/statusbar/notification/SourceType$Companion$from$1;Z)Z'],
+    ui+'statusbar.notification.row.ExpandableNotificationRow':['canViewBeDismissed()Z'],
+    ui+'statusbar.notification.row.NotificationBackgroundView':['getActualHeight$1()I']
 }
 stock={
     compose+'graphics.GraphicsLayerModifierKt':['graphicsLayer(Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/Modifier;'],
@@ -104,7 +112,34 @@ stock={
 }
 targets=set(common)|set(view)|set(stock)
 
-def check(apk):
+def check_view_resources(apk, aapt2):
+    def dump(*args):
+        return subprocess.check_output([aapt2,'dump',*args],encoding='utf8',errors='replace')
+    ids={name:value for value,name in re.findall(r'resource (0x[0-9a-f]+) id/(\w+)',dump('resources',apk))}
+    expected={
+        'super_notification_shade': (legacy, ['scrim_behind','keyguard_bouncer_container']),
+        'keyguard_media_container': (ui+'statusbar.notification.stack.MediaContainerView', []),
+        'media_carousel': ('FrameLayout', ['media_carousel_scroller']),
+        'media_session_view_with_suggestion': (None, ['album_art','header_title','header_artist',
+                                                      'actionNext','actionPrev','actionPlayPause']),
+    }
+    required=set('start_button end_button notification_stack_scroller device_entry_icon_view device_entry_icon_fg device_entry_icon_bg bc_smartspace_view date_smartspace_view'.split())
+    failures=[]
+    for layout,(root,children) in expected.items():
+        required.update(children)
+        tree=dump('xmltree',apk,'--file','res/layout/'+layout+'.xml')
+        elements=re.findall(r'E: (\S+)',tree)
+        if root and elements[:1]!=[root]: failures.append((layout,root))
+        if layout=='media_carousel' and elements[1:3]!=[ui+'media.controls.ui.view.MediaScrollView','LinearLayout']:
+            failures.append((layout,'carousel strip'))
+        bound=set(re.findall(r'android:id\(0x010100d0\)=@(0x[0-9a-f]+)',tree))
+        failures.extend((layout,key) for key in children if ids.get(key) not in bound)
+    failures.extend(('id',name) for name in sorted(required-ids.keys()))
+    print('View resources:',len(required & ids.keys()),'/',len(required),'IDs,',len(expected),'layouts,',len(failures),'mismatches')
+    for item in failures: print('MISSING',*item)
+    return not failures
+
+def check(apk,aapt2=None):
     found={}
     with zipfile.ZipFile(apk) as z:
         for n in z.namelist():
@@ -133,8 +168,12 @@ def check(apk):
         expected.append((media+'compose.MediaKt','Media'))
     print(apk, 'Scene' if mode is stock else 'View',len(expected)-len(missing),'/',len(expected))
     for item in missing: print('MISSING',*item)
-    return not missing
+    layouts_ok=mode is stock or not aapt2 or check_view_resources(apk,aapt2)
+    return not missing and layouts_ok
 
 if __name__=='__main__':
-    if len(sys.argv)<2: sys.exit('Pass one or more local SystemUI APKs')
-    sys.exit(0 if all([check(path) for path in sys.argv[1:]]) else 1)
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--aapt2',help='Also check View resource IDs and compiled XML layouts')
+    parser.add_argument('apk',nargs='+')
+    args=parser.parse_args()
+    sys.exit(0 if all([check(path,args.aapt2) for path in args.apk]) else 1)

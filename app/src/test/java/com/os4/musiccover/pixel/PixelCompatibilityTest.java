@@ -4,6 +4,44 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PixelCompatibilityTest {
+    @Test public void android16UsesViewAnd17KeepsAutomaticSelection() {
+        assertSame(PixelPlatform.VIEW_ONLY,PixelPlatform.forSdk(36));
+        assertSame(PixelPlatform.AUTO,PixelPlatform.forSdk(37));
+        assertSame(PixelPlatform.UNSUPPORTED,PixelPlatform.forSdk(35));
+        assertSame(PixelPlatform.UNSUPPORTED,PixelPlatform.forSdk(38));
+    }
+
+    private static final class ShadeRoot {
+        protected void onAttachedToWindow() {}
+    }
+
+    private static ClassLoader viewLoader(Class<?> root,boolean carousel) {
+        return new ClassLoader(null) {
+            @Override public Class<?> loadClass(String name) throws ClassNotFoundException {
+                return switch (name) {
+                    case "com.android.systemui.shade.NotificationShadeWindowView" -> root;
+                    case "com.android.systemui.statusbar.notification.stack.MediaContainerView" -> Object.class;
+                    case "com.android.systemui.media.controls.ui.view.MediaScrollView" -> {
+                        if (!carousel) throw new ClassNotFoundException(name);
+                        yield Object.class;
+                    }
+                    default -> throw new ClassNotFoundException(name);
+                };
+            }
+        };
+    }
+
+    @Test public void pixel16RequiresTheViewCarouselAndAttachCallback() throws Exception {
+        PixelPlatform platform=PixelPlatform.forSdk(36);
+        assertSame(ShadeRoot.class,platform.viewRoot(viewLoader(ShadeRoot.class,true)));
+        assertThrows(ClassNotFoundException.class,() -> platform.viewRoot(viewLoader(ShadeRoot.class,false)));
+        assertThrows(NoSuchMethodException.class,() -> platform.viewRoot(viewLoader(Object.class,true)));
+    }
+
+    @Test public void pixelOs17ViewFallbackDoesNotRequireAndroid16ClassNames() throws Exception {
+        assertSame(ShadeRoot.class,PixelPlatform.forSdk(37).viewRoot(viewLoader(ShadeRoot.class,false)));
+    }
+
     @Test public void onlyRightMiniControlTogglesPlayback() {
         for (float dp:new float[]{1f,2.75f,3.25f}) {
             assertFalse(DockGeometry.playButton(29*dp,29*dp,220*dp,58*dp,dp));
@@ -183,12 +221,12 @@ public class PixelCompatibilityTest {
         assertNull(r.add(15,"session",1,0,1,false,false));
         assertNotNull(r.add(20,"session",1,0,1,true,false));
         assertTrue(r.snapshot().contains("+10ms session"));
-        for (int i=0;i<40;i++) r.add(100+i,"shown",2,i%2,2,true,true);
+        for (int i=0;i<256;i++) r.add(100+i,"shown",2,i%2,2,true,true);
         String dump=r.snapshot();
-        assertEquals(40,dump.split("\n").length);
+        assertEquals(256,dump.split("\n").length);
         assertFalse(dump.contains("ms session"));
         assertTrue(dump.startsWith("+90ms shown"));
-        assertTrue(dump.contains("+129ms shown"));
+        assertTrue(dump.contains("+345ms shown"));
     }
 
     private enum Location { LOCKSCREEN, QS, SHADE, COMMUNAL_HUB }
@@ -291,11 +329,11 @@ public class PixelCompatibilityTest {
         PixelReport report=new PixelReport(10);
         report.add(65,"shown",1,0,1,true,false);
         RelockTrace trace=new RelockTrace(10);
-        for (int i=0;i<55;i++) trace.log(10+i,"early");
+        for (int i=0;i<110;i++) trace.log(10+i/2,"early");
         trace.log(65,"last");
         assertTrue(report.snapshot().startsWith("+55ms "));
         assertTrue(trace.snapshot().endsWith("+55ms last"));
-        assertEquals(25,trace.snapshot().split("\n").length);
+        assertEquals(97,trace.snapshot().split("\n").length);
     }
 
     @Test public void carriedFadeRequiresAnIdleLockOnEveryFrame() {
@@ -391,7 +429,7 @@ public class PixelCompatibilityTest {
     @Test public void latestLayoutsComeBeforeSamplesAndStayBounded() {
         RelockTrace trace=new RelockTrace(0);
         trace.begin(100,fadeSample(1,1));
-        for (int i=1;i<=8;i++) trace.layout(100+i,"toggle"+i);
+        for (int i=1;i<=27;i++) trace.layout(100+i,"toggle"+i);
         String text=trace.snapshot();
         assertFalse(text.contains("toggle3"));
         assertTrue(text.contains("toggle4"));

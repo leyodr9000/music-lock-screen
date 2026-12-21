@@ -48,6 +48,8 @@ object LyriconSource {
     /** How many songs have arrived, so a probe can tell "connected" from "connected and working". */
     @Volatile
     private var sSongs = 0
+    private var textEvents = 0
+    private var clearEvents = 0
 
     /** The active provider's name, which is which plugin is doing the reading. */
     @Volatile
@@ -138,18 +140,22 @@ object LyriconSource {
             subscriber.addConnectionListener(object : ConnectionListener {
                 override fun onConnected(subscriber: LyriconSubscriber) {
                     sState = "connected"
+                    PixelLyrics.note("bridge connected")
                 }
 
                 override fun onReconnected(subscriber: LyriconSubscriber) {
                     sState = "reconnected"
+                    PixelLyrics.note("bridge reconnected")
                 }
 
                 override fun onDisconnected(subscriber: LyriconSubscriber) {
                     sState = "disconnected"
+                    PixelLyrics.note("bridge disconnected")
                 }
 
                 override fun onConnectTimeout(subscriber: LyriconSubscriber) {
                     sState = "no service"
+                    PixelLyrics.note("bridge no service")
                 }
             })
             subscriber.subscribeActivePlayer(Listener)
@@ -221,10 +227,11 @@ object LyriconSource {
                     if (song != null) {
                         sSongs++
                         sPlayerSongs++
-                    }
+                    } else clearEvents++
                     sSongLock.notifyAll()
                     changed
                 }
+                PixelLyrics.note("song owner=${LyricTrace.player(sPlayer)} rows=${song?.lyrics?.size ?: 0} changed=$changed")
                 if (changed && !song?.lyrics.isNullOrEmpty()) LockLyrics.onProviderLyrics()
             } catch (t: Throwable) {
                 sError = t.toString()
@@ -237,6 +244,7 @@ object LyriconSource {
                     it.providerPackageName + " -> " + it.playerPackageName
                 }
                 val player = providerInfo?.playerPackageName
+                PixelLyrics.note("provider ${LyricTrace.player(sPlayer)} -> ${LyricTrace.player(player)}")
                 synchronized(sSongLock) {
                     if (player != sPlayer) {
                         sPlayerSongs = 0
@@ -250,7 +258,12 @@ object LyriconSource {
             }
         }
 
-        override fun onReceiveText(text: String?) = Unit
+        override fun onReceiveText(text: String?) {
+            if (!text.isNullOrBlank()) {
+                val count = synchronized(sSongLock) { ++textEvents }
+                if (count == 1 || count % 20 == 0) PixelLyrics.note("text count=$count owner=${LyricTrace.player(sPlayer)}")
+            }
+        }
 
         override fun onPlaybackStateChanged(isPlaying: Boolean) = Unit
 
@@ -284,15 +297,45 @@ object LyriconSource {
      * than handing the track to the catalogues, which is where the bridge's copy would be lost.
      */
     @JvmStatic
-    fun status(player: String?): String = synchronized(sSongLock) {
-        val state = when {
-            sPlayer == null -> "no-provider"
-            sPlayer != player -> "other-player"
-            sSong == null -> "no-song"
-            sSong?.lyrics.isNullOrEmpty() -> "no-lines"
-            else -> "published"
+    fun wrongPlayer(player: String): Boolean =
+        (sState == "connected" || sState == "reconnected") && !sPlayer.isNullOrBlank() && player != sPlayer
+
+    // Only refresh our own subscriber. Never switch the active provider or relax matching.
+    @JvmStatic
+    fun refreshSubscription(player: String) {
+        val subscriber = sSubscriber ?: return
+        if (!wrongPlayer(player)) return
+        try {
+            subscriber.unregister()
+            subscriber.register()
+        } catch (t: Throwable) {
+            PixelLyrics.note("refresh-error ${t.javaClass.simpleName}")
         }
-        "$sState/$state"
+    }
+
+    @JvmStatic
+    fun publications(): String = synchronized(sSongLock) { "$sSongs/$textEvents/$clearEvents" }
+
+    @JvmStatic
+    fun status(player: String?, track: TrackIdentity?): String {
+        val (status, song) = synchronized(sSongLock) {
+            val state = when {
+                sPlayer == null -> "no-provider"
+                sPlayer != player -> "other-player"
+                sSong == null -> "no-song"
+                sSong?.lyrics.isNullOrEmpty() -> "no-lines"
+                else -> "published"
+            }
+            "$sState/$state owner=${LyricTrace.player(sPlayer)} rows=${sSong?.lyrics?.size ?: 0} events=$sSongs/$textEvents/$clearEvents" to sSong?.takeIf { acceptsPlayer(player, sPlayer) }
+        }
+        val match = when {
+            song == null || track == null -> "unknown"
+            song.name.isNullOrBlank() -> "no-title"
+            track.matches(song.name, song.artist, false) -> "yes"
+            track.matches(song.name, null, false) -> "artist-mismatch"
+            else -> "title-mismatch"
+        }
+        return "$status match=$match"
     }
 
     @JvmStatic

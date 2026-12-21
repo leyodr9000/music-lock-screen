@@ -1,0 +1,35 @@
+package com.os4.musiccover.pixel;
+
+/** In window coordinates. A visual cutout can shrink or disappear during motion.
+ * Its touch exclusion stays the size of the sensor, clipped to the actual card. */
+final class SensorZone {
+    private int left,top,right,bottom;
+    int x,y,radius;
+
+    void set(int cx,int cy,int r,int l,int t,int end,int base) {
+        x=cx; y=cy; radius=r;
+        left=l; top=t; right=end; bottom=base;
+    }
+
+    boolean overlaps() {
+        return radius>0 && right>left && bottom>top
+                && x+radius>left && x-radius<right && y+radius>top && y-radius<bottom;
+    }
+
+    // The title and artist can be above or below the sensor on other devices.
+    // Re-evaluate after SystemUI resizes the label or reuses a carousel page.
+    static int labelPadding(int original,int x,int y,int width,int height,
+                            int sensorLeft,int sensorTop,int sensorBottom,float dp) {
+        int gap=Math.round(10*dp);
+        if (y+height<=sensorTop-gap || y>=sensorBottom+gap) return original;
+        int available=sensorLeft-gap-x;
+        if (available<60*dp) return original;
+        return Math.max(original,width-available);
+    }
+
+    boolean hit(float px,float py) {
+        if (radius<=0 || px<left || px>=right || py<top || py>=bottom) return false;
+        float dx=px-x,dy=py-y;
+        return dx*dx+dy*dy<=radius*radius;
+    }
+}

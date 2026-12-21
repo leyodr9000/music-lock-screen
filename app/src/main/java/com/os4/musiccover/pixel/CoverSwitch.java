@@ -13,6 +13,8 @@ final class CoverSwitch extends View {
     private final float dp;
     private float compact=1;
     private int lastBadge;
+    private float press;
+    private final SpringDriver pressure=new SpringDriver(value -> {press=value;invalidate();});
 
     CoverSwitch(PixelHost h) {
         super(h.root.getContext());
@@ -26,22 +28,18 @@ final class CoverSwitch extends View {
                 if (!host.visible || host.motion.sliding || !host.allowed() || host.pull>0) return;
                 host.motion.expand(!expanded);
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                animate().cancel();
-                setScaleX(.88f);setScaleY(.88f);
-                animate().scaleX(1).scaleY(1).setDuration(300)
-                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f)).start();
                 host.updateLyrics();
             } catch (Throwable t) { host.fail(t); }
         });
     }
     @Override public CharSequence getAccessibilityClassName(){return Button.class.getName();}
-    @Override protected void drawableStateChanged(){super.drawableStateChanged();invalidate();}
+    @Override protected void drawableStateChanged(){super.drawableStateChanged();if (pressure!=null) pressure.press(press,isPressed());}
     void attach() {
         host.root.addView(this,new FrameLayout.LayoutParams(Math.round(73*dp),Math.round(44*dp),
                 Gravity.LEFT|Gravity.TOP));
     }
     void detach(){
-        animate().cancel();
+        pressure.cancel();
         if (getParent()==host.root) host.root.removeView(this);
     }
     void bind(boolean display,boolean stage) {
@@ -82,13 +80,14 @@ final class CoverSwitch extends View {
     }
     @Override protected void onDraw(Canvas c) {
         c.scale(dp,dp);
+        c.scale(1-.13f*press,1-.19f*press,36.5f,22);
         boolean scene=host.entry.scene!=null;
         if (scene) c.scale(compact,compact,0,22);
         paint.setStyle(Paint.Style.FILL);
         DockPalette palette=host.dock.palette;
         int surface=palette.badge;
-        paint.setColor(!isPressed() ? surface : DockColors.blend(surface,0xff25304a,.17f));
-        c.drawRoundRect(2,10,71,34,12,12,paint);
+        paint.setColor(DockColors.blend(surface,0xff25304a,.16f*Math.max(0,press)));
+        c.drawRoundRect(2,10,71,34,12-5*press,12-5*press,paint);
         paint.setColor(palette.glyph);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeWidth(1.55f);

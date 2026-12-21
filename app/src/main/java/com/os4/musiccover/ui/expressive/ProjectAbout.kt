@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package com.os4.musiccover.ui.expressive
 
 import android.content.ClipData
@@ -67,7 +68,9 @@ internal fun ProjectAbout(close: () -> Unit) {
                 fontWeight = FontWeight.Bold)
         }
     }) { insets ->
+        val motion = MaterialTheme.motionScheme
         AnimatedContent(page, Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter,
+            transitionSpec = { motion.pageMotion(targetState != Page.ABOUT) },
             label = "project navigation") { dest ->
             holder.SaveableStateProvider(dest.name) {
                 Box(Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = 16.dp)) {

@@ -47,9 +47,18 @@ final class PixelDock {
     private final IdentityHashMap<View,Matrix> lifted=new IdentityHashMap<>();
     private View indication, leftShortcut, rightShortcut;
     private int leftId,rightId,artId;
-    private View album;
+    private final ArrayList<View> maskedArt=new ArrayList<>(), carouselArt=new ArrayList<>();
+    private View shelfBackground,shelfIcons;
+    private int shelfColor,shelfInk;
     private int cardTint;
     private boolean hasNotifications;
+    private final HalfScreenRows halfRows=new HalfScreenRows();
+
+    boolean observesRow(MotionEvent event) {
+        return host.entry.scene==null && expanded && host.pull==0 && host.mediaContainer!=null
+                && host.mediaContainer.getParent() instanceof ViewGroup stack
+                && halfRows.observe(event,stack,host.backdrop.dp);
+    }
     private final int[] rootPos=new int[2];
     private final DockGeometry.ShortcutRow shortcutRow=new DockGeometry.ShortcutRow();
     private long nextShortcutCheck;
@@ -97,8 +106,26 @@ final class PixelDock {
         return shortcutRow.resolve(host.root.getWidth(),height,shortcutCenter(leftShortcut),
                 shortcutCenter(rightShortcut),fallback,now);
     }
+    // Read after centerY has refreshed both shortcut references. Exclude
+    // the root itself: it already composites the pill and these siblings.
+    float shortcutAlpha() {
+        return Math.max(shortcutAlpha(leftShortcut),shortcutAlpha(rightShortcut));
+    }
+    private float shortcutAlpha(View view) {
+        if (view==null || !view.isAttachedToWindow() || view.getHeight()<=0) return -1;
+        float alpha=1;
+        while (view!=host.root) {
+            if (view.getVisibility()!=View.VISIBLE) return 0;
+            alpha*=view.getAlpha()*view.getTransitionAlpha();
+            if (!(view.getParent() instanceof View parent)) return -1;
+            view=parent;
+        }
+        return Math.min(1,Math.max(0,alpha));
+    }
+
     private View tintedLeft,tintedRight;
     private int shortcutColor;
+    private float shortcutWeight;
     private RenderEffect shortcutEffect;
 
     // Use the shortcut's own light/dark mask, including its pressed and active
@@ -109,21 +136,25 @@ final class PixelDock {
         View left=show && leftShortcut!=null && leftShortcut.isAttachedToWindow() ? leftShortcut : null;
         View right=show && rightShortcut!=null && rightShortcut.isAttachedToWindow() ? rightShortcut : null;
         if (left==null && right==null) show=false;
+        float weight=show ? PixelMotion.range(host.motion.open,.06f,.90f) : 0;
         int color=show ? palette.badge : 0;
-        if (tintedLeft==left && tintedRight==right && shortcutColor==color) return;
+        if (tintedLeft==left && tintedRight==right && shortcutColor==color && weight==shortcutWeight) return;
         if (tintedLeft!=null && tintedLeft!=left) tintedLeft.setRenderEffect(null);
         if (tintedRight!=null && tintedRight!=right) tintedRight.setRenderEffect(null);
         tintedLeft=left;
         tintedRight=right;
-        if (shortcutColor!=color) {
+        if (shortcutColor!=color || weight!=shortcutWeight) {
+            shortcutWeight=weight;
             shortcutColor=color;
             shortcutEffect=null;
             if (show) {
                 float r=Color.red(color)/230f,g=Color.green(color)/230f,b=Color.blue(color)/230f;
+                float original=1-weight;
+                r*=weight;g*=weight;b*=weight;
                 ColorMatrix matrix=new ColorMatrix(new float[]{
-                    .213f*r,.715f*r,.072f*r,0,0,
-                    .213f*g,.715f*g,.072f*g,0,0,
-                    .213f*b,.715f*b,.072f*b,0,0,
+                    original+.213f*r,.715f*r,.072f*r,0,0,
+                    .213f*g,original+.715f*g,.072f*g,0,0,
+                    .213f*b,.715f*b,original+.072f*b,0,0,
                     0,0,0,1,0});
                 shortcutEffect=RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(matrix));
             }
@@ -136,7 +167,7 @@ final class PixelDock {
     private boolean indicationHidden;
     private float indicationAlpha;
     private boolean fadingIndication;
-    private float reveal;
+    private float reveal,spatial;
     private View shelfTarget;
     private final Runnable openShelf=this::openNativeShelf;
     private boolean opening;
@@ -165,28 +196,26 @@ final class PixelDock {
 
     private void toggleRows() {
         expanded=!expanded;
-        motion.cancel();
-        boolean compact=host.compact();
-        motion.setInterpolator(compact ? miniCurve : coverCurve);
-        motion.setFloatValues(reveal,expanded?1f:0f);
-        float remaining=expanded?1-reveal:reveal;
-        int duration=compact ? (expanded ? 370 : 300) : (expanded ? 470 : 395);
-        motion.setDuration(host.entry.scene==null ? Math.max(80,Math.round(duration*remaining)) : duration);
-        motion.start();
+        MotionSpring.Spec spring=host.compact()
+                ? (expanded ? MotionSpring.SHELF : MotionSpring.SLOW)
+                : (expanded ? MotionSpring.CARD : MotionSpring.SHELF);
+        if (host.entry.scene==null)
+            springRows.move(spatial,expanded?1:0,MotionSpring.ROWS,false,0,0);
+        motion.to(reveal,expanded?1:0,spring);
     }
-    private final android.animation.ValueAnimator motion=new android.animation.ValueAnimator();
-    private final android.view.animation.PathInterpolator coverCurve=
-            new android.view.animation.PathInterpolator(.2f,0f,0f,1f);
-    private final android.view.animation.PathInterpolator miniCurve=
-            new android.view.animation.PathInterpolator(.30f,.04f,.39f,1f);
+    private final SpringDriver motion,springRows;
 
     PixelDock(PixelHost h) {
         host=h;
         button=new FoldButton();
         palette=new DockPalette(host,button);
         button.setVisibility(View.INVISIBLE);
-        motion.addUpdateListener(a -> {
-            reveal=(float)a.getAnimatedValue();
+        springRows=new SpringDriver(value -> {
+            spatial=value;
+            host.root.invalidate();
+        });
+        motion=new SpringDriver(value -> {
+            reveal=value;
             button.invalidate();
             if (host.mini!=null && host.compact()) host.mini.invalidate();
             host.root.invalidate();
@@ -195,7 +224,7 @@ final class PixelDock {
             if (!host.visible || host.closed || opening || host.pull>0) return;
             if (!expanded && host.fullShade) {
                 opening=true;
-                host.main.postDelayed(openShelf,220);
+                host.main.postDelayed(openShelf,android.animation.ValueAnimator.areAnimatorsEnabled()?100:0);
             } else toggleRows();
             button.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             button.clickMotion();
@@ -213,7 +242,7 @@ final class PixelDock {
     }
 
     // Use the visible keyguard indication, not the other, zero-size legacy view with the same id.
-    private void placeButton(int height,int playerBottom) {
+    private void maskIndication() {
         if (indication==null || !indication.isAttachedToWindow()) {
             unmask();
             View icon=host.fingerprint;
@@ -225,9 +254,6 @@ final class PixelDock {
                 }
             }
         }
-        // Balance the visible space on either side of the pill, independently of
-        // the number of lines the stock battery label happens to occupy.
-        float center=centerY(height,(playerBottom+height)*.5f);
         if (indication!=null && indication.getHeight()>0) {
             if (host.dockProgress()<.24f) {
                 if (indicationHidden && indication.getLeft()>=host.root.getWidth())
@@ -244,6 +270,11 @@ final class PixelDock {
                 fadingIndication=false;
             }
         }
+    }
+
+    private void placeButton(int height,int playerBottom) {
+        maskIndication();
+        float center=centerY(height,(playerBottom+height)*.5f);
         // Keep the touch box above the bottom gesture inset, even on a single-line indication.
         WindowInsets wi=host.root.getRootWindowInsets();
         int inset=wi==null?0:wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
@@ -252,10 +283,18 @@ final class PixelDock {
                 +PixelMotion.range(host.pull,0,.15f)*button.getHeight()*.24f;
         button.setY(Math.min(center-button.getHeight()*.5f+lift,height-inset-button.getHeight()));
     }
+    private boolean lastCutout,lastFingerprintTint;
+    void rememberSensor() {
+        lastCutout=clipped!=null && radius>0;
+        lastFingerprintTint=palette.fingerprintTinted();
+    }
+
     String alignment() {
         return "shortcuts="+shortcutCenter(leftShortcut)+","+shortcutCenter(rightShortcut)
                 +" shortcutTint="+(tintedLeft!=null)+","+(tintedRight!=null)
-                +" pillCenter="+Math.round(button.getY()+button.getHeight()*.5f);
+                +" maskedCards="+maskedArt.size()+" shelfTint="+(shelfBackground!=null)
+                +" lastCutout="+lastCutout+" lastFpTint="+lastFingerprintTint
+                +" pillCenter="+Math.round(button.getY()+button.getHeight()*.5f)+halfRows.diagnostics();
     }
     private void unmask() {
         if (indicationHidden && indication!=null && indication.getLeft()>=host.root.getWidth())
@@ -268,7 +307,7 @@ final class PixelDock {
 
     // Leave the stack's own translations and scroll position entirely to
     // SystemUI. Release our temporary matrix even if a row is detached mid-tap.
-    private void lift(View view,boolean notification,float dp) {
+    private void lift(View view,boolean notification,float dp,boolean mini) {
         Matrix matrix=lifted.get(view);
         Matrix current=view.getAnimationMatrix();
         if (current!=null && !current.isIdentity() && !current.equals(matrix)) return;
@@ -276,9 +315,16 @@ final class PixelDock {
             matrix=new Matrix();
             lifted.put(view,matrix);
         }
-        float scale=1f-.105f*(1f-reveal);
-        matrix.setScale(scale,scale,view.getWidth()*.5f,view.getHeight()*.5f);
-        matrix.postTranslate(0,dp*ShadeMotion.miniOffsetDp(reveal,notification));
+        float flex=ShadeMotion.rowFlex(spatial,reveal);
+        float scale=mini ? 1f-.14f*(1f-reveal) : 1;
+        float dy=mini ? ShadeMotion.miniOffsetDp(reveal,notification) : 0;
+        // Keep the player and the first row together. Once the player is
+        // near the fingerprint cutout no extra transformation is applied.
+        if (!mini) flex*=PixelMotion.range(reveal,.44f,.82f);
+        float sx=scale+.06f*flex;
+        float sy=scale+(notification?.085f:.105f)*flex;
+        matrix.setScale(sx,sy,view.getWidth()*.5f,view.getHeight()*.5f);
+        matrix.postTranslate(0,dp*(dy-36*flex));
         view.setAnimationMatrix(matrix);
     }
     private void clearLift() {
@@ -292,7 +338,10 @@ final class PixelDock {
 
     int layoutLimit(int height,float dp) {
         boolean mini=host.compact() && host.mini!=null;
-        boolean lifting=mini && reveal>0 && reveal<1;
+        boolean half=host.entry.scene==null && expanded && host.pull==0;
+        if (!half) halfRows.reset();
+        boolean lifting=host.entry.scene==null && host.pull==0 && !host.motion.sliding && !halfRows.dragging()
+                && reveal>0 && (mini || reveal>.44f) && (reveal<1 || springRows.running());
         if (!lifting) clearLift();
         if (holdingFolded) {
             holdingFolded=false;
@@ -301,38 +350,46 @@ final class PixelDock {
         }
         Object container=host.entry.scene!=null ? host.root.findViewById(stackId) : host.mediaContainer.getParent();
         if (!(container instanceof ViewGroup stack) || host.entry.scene!=null && !stack.isShown()) {
+            halfRows.reset();
             if (host.entry.scene!=null) restore();
             return 0;
         }
+        if (half) halfRows.release(stack);
         int limit=height-Math.round(117*dp);
         int count=0;
         boolean shelf=false;
-        View shelfView=null, pendingShelf=null;
+        View shelfView=null;
         // Move the player clear before revealing native notifications. Reverse on collapse.
-        if (lifting) lift(host.mediaContainer,false,dp);
+        if (lifting) lift(host.mediaContainer,false,dp,mini);
         float opacity=mini ? ShadeMotion.miniRowsAlpha(reveal)
                 : host.entry.scene==null ? ShadeMotion.rowsAlpha(reveal)
                 : Math.max(0f,Math.min(1f,(reveal-.72f)/.28f));
         opacity=Math.max(opacity,1-PixelMotion.range(host.dockProgress(),0,.18f));
         opacity=Math.max(opacity,PixelMotion.range(host.pull,.33f,ShadeMotion.HANDOFF));
         if (opacity>0 && !folded.isEmpty()) unfold();
+        boolean shield=host.entry.scene==null && opacity==0;
+        // Removed rows can be recycled or reparented into a group. Never carry
+        // the lock-screen mask or the previous row offset into that new parent.
+        if (shield) releaseMovedRows(stack);
         for (int i=0;i<stack.getChildCount();i++) {
             View v=stack.getChildAt(i);
             String name=v.getClass().getName();
             boolean isShelf=name.endsWith("NotificationShelf");
             if (!isShelf && !name.endsWith("NotificationRow")) continue;
-            // A shelf may start invisible and be made visible by SystemUI's own
-            // pre-draw listener later in this same frame. Keep its pixels hidden
-            // while folded even when it does not count towards the notification UI.
-            if (isShelf && host.entry.scene==null && opacity==0) pendingShelf=v;
-            if (v.getVisibility()!=View.VISIBLE || v.getAlpha()<.02f) continue;
-            if (lifting) lift(v,true,dp);
-            if (isShelf) { shelf=true; shelfView=v; } else count++;
-            if (opacity>0 && opacity<1) {
+            // The stack's own pre-draw listener can promote an invisible row
+            // after this pass. Guard its first frame, even before it counts as
+            // visible. Keep the offset too, so hidden rows cannot receive taps.
+            if (half && !isShelf) halfRows.round(v);
+            if (shield) maskWhileHidden(v);
+            boolean visible=v.getVisibility()==View.VISIBLE && v.getAlpha()>=.02f;
+            if (opacity>0 && opacity<1 && (visible || faded.containsKey(v))) {
                 Float original=faded.get(v);
-                if(original==null) { original=v.getTransitionAlpha(); faded.put(v,original); }
+                if (original==null) { original=v.getTransitionAlpha(); faded.put(v,original); }
                 v.setTransitionAlpha(original*opacity);
             }
+            if (!visible) continue;
+            if (lifting) lift(v,true,dp,mini);
+            if (isShelf) { shelf=true; shelfView=v; } else count++;
             if (opacity>0) continue;
             int x=v.getLeft();
             if (x<stack.getWidth()) {
@@ -340,19 +397,19 @@ final class PixelDock {
                 v.offsetLeftAndRight(stack.getWidth()*2);
             }
         }
-        if (opacity>=1 || opacity<=0 && pendingShelf==null) {
-            if (!faded.isEmpty()) resetFade();
-        } else if (pendingShelf!=null) {
-            if (!faded.isEmpty() && (faded.size()>1 || !faded.containsKey(pendingShelf))) resetFade();
-            maskWhileHidden(pendingShelf);
-        }
+        if (!shield && (opacity>=1 || opacity<=0) && !faded.isEmpty()) resetFade();
+        if (half) halfRows.updateCorners(android.os.SystemClock.uptimeMillis(),opacity>=1);
         shelfTarget=shelfView;
         boolean has=count>0 || shelf;
+        if (half && halfRows.waitForRow(has,android.os.SystemClock.uptimeMillis())) {
+            host.root.postInvalidateOnAnimation();
+            return limit;
+        }
         hasNotifications=has;
         if (!has) {
-            if (button.getVisibility()==View.VISIBLE || !folded.isEmpty()) {
+            if (expanded || reveal>0 || button.getVisibility()==View.VISIBLE || !folded.isEmpty()) {
                 restore();
-                if (pendingShelf!=null) maskWhileHidden(pendingShelf);
+                if (shield) maskStack(stack);
             }
             placeButton(height,limit);
             return limit;
@@ -373,7 +430,7 @@ final class PixelDock {
 
     boolean rowsOpen() { return expanded; }
     float rowsProgress() { return reveal; }
-    boolean movingRows() { return motion.isRunning(); }
+    boolean movingRows() { return motion.running() || springRows.running(); }
     String pillBounds() {
         if (!button.isShown()) return "hidden";
         Rect area=new Rect();
@@ -388,6 +445,69 @@ final class PixelDock {
         float travel=host.entry.scene==null ? ShadeMotion.cardTravel(reveal) : 1-Math.min(1f,reveal/.77f);
         return Math.round(distance*travel);
     }
+    private void releaseMovedRows(ViewGroup stack) {
+        for (Iterator<Map.Entry<View,Float>> it=faded.entrySet().iterator();it.hasNext();) {
+            Map.Entry<View,Float> e=it.next();
+            View v=e.getKey();
+            if (v.getParent()==stack) continue;
+            v.setTransitionAlpha(e.getValue());
+            Integer left=folded.remove(v);
+            if (left!=null && v.getLeft()==left+stack.getWidth()*2)
+                v.offsetLeftAndRight(left-v.getLeft());
+            it.remove();
+        }
+    }
+
+    // The carousel may be reparented into a new lock stack one frame before
+    // findCard can resolve its title. Never mask the QS player or the shade list.
+    private final IdentityHashMap<View,Float> returningRows=new IdentityHashMap<>();
+    private View compactContainer;
+    private float compactAlpha;
+
+    void compactContainer(boolean hold) {
+        View row=hold ? host.mediaContainer : null;
+        if (row!=null && (!(row.getParent() instanceof ViewGroup stack)
+                || stack.getId()!=stackId || stackId==0 || !row.isAttachedToWindow())) row=null;
+        if (compactContainer!=row) {
+            if (compactContainer!=null && compactContainer.getTransitionAlpha()==0)
+                compactContainer.setTransitionAlpha(compactAlpha);
+            compactContainer=row;
+            if (row!=null) compactAlpha=row.getTransitionAlpha();
+        }
+        if (row!=null && row.getTransitionAlpha()!=0) row.setTransitionAlpha(0);
+    }
+
+    void hideReturningRows() {
+        if (!(host.root.findViewById(stackId) instanceof ViewGroup stack)) return;
+        for (int i=0;i<stack.getChildCount();i++) {
+            View child=stack.getChildAt(i);
+            String name=child.getClass().getName();
+            if (!name.endsWith(".MediaContainerView") && !name.endsWith("NotificationShelf")
+                    && !name.endsWith("NotificationRow")) continue;
+            float alpha=child.getTransitionAlpha();
+            if (alpha==0) continue;
+            returningRows.put(child,alpha);
+            child.setTransitionAlpha(0);
+        }
+    }
+
+    void releaseReturningRows() {
+        if (returningRows.isEmpty()) return;
+        for (Map.Entry<View,Float> row:returningRows.entrySet()) {
+            if (row.getKey().getTransitionAlpha()==0) row.getKey().setTransitionAlpha(row.getValue());
+        }
+        returningRows.clear();
+    }
+
+    private void maskStack(ViewGroup stack) {
+        for (int i=0;i<stack.getChildCount();i++) {
+            View child=stack.getChildAt(i);
+            String name=child.getClass().getName();
+            if (name.endsWith("NotificationRow") || name.endsWith("NotificationShelf"))
+                maskWhileHidden(child);
+        }
+    }
+
     private void maskWhileHidden(View v) {
         if (!faded.containsKey(v)) faded.put(v,v.getTransitionAlpha());
         if (v.getTransitionAlpha()!=0) v.setTransitionAlpha(0);
@@ -416,7 +536,7 @@ final class PixelDock {
         float travel=host.compact() ? 0 : host.dockProgress()*ShadeMotion.cardTravel(reveal);
         float vis=(1-PixelMotion.range(host.pull,0,.14f))*host.motion.sensor*(1-PixelMotion.range(travel,.025f,.32f)
                 +PixelMotion.range(travel,.926f,1f));
-        sensorVisibility(fp,vis);
+        sensorVisibility(host.guard.stock() ? fp : null,vis);
         if (!docked || fp==null || !fp.isShown() || !fp.getGlobalVisibleRect(sensor)) {
             clearSensor(); return;
         }
@@ -426,7 +546,7 @@ final class PixelDock {
         if (x+r<0 || x-r>card.getWidth() || y+r<0 || y-r>card.getHeight()) {
             clearSensor();return;
         }
-        r=Math.max(0,Math.round(r*vis));
+        r=host.guard.cutout() ? Math.max(0,Math.round(r*vis)) : 0;
         if (clipped!=card) {
             clearSensor();
             clipped=card;
@@ -446,12 +566,16 @@ final class PixelDock {
         if (artist instanceof TextView) inset((TextView)artist);
     }
     private void inset(TextView v) {
-        if (insets.containsKey(v) || v.getWidth()==0) return;
-        v.getLocationInWindow(loc);
-        int width=sensor.left-Math.round(host.backdrop.dp*10)-loc[0];
-        if (width<60*host.backdrop.dp || width>=v.getWidth()) return;
-        insets.put(v,v.getPaddingRight());
-        v.setPadding(v.getPaddingLeft(),v.getPaddingTop(),v.getWidth()-width,v.getPaddingBottom());
+        if (v.getWidth()==0 || v.getHeight()==0) return;
+        v.getLocationOnScreen(loc);
+        Integer savedRight=insets.get(v);
+        int original=savedRight==null ? v.getPaddingRight() : savedRight;
+        int right=SensorZone.labelPadding(original,loc[0],loc[1],v.getWidth(),v.getHeight(),
+                sensor.left,sensor.top,sensor.bottom,host.backdrop.dp);
+        if (right==original) insets.remove(v);
+        else if (savedRight==null) insets.put(v,original);
+        if (right!=v.getPaddingRight())
+            v.setPadding(v.getPaddingLeft(),v.getPaddingTop(),right,v.getPaddingBottom());
     }
     private void clearSensor() {
         if (clipped!=null && clipped.getOutlineProvider()==cutout) {
@@ -467,15 +591,19 @@ final class PixelDock {
     }
 
     private boolean holdingFolded;
-    void restore() {
+    void restore() { restore(false); }
+    void restore(boolean keepPill) {
+        halfRows.reset();
+        tintShelf(false);
         clearLift();
         hasNotifications=false;
         sensorVisibility(null,1f);
         if (opening) host.main.removeCallbacks(openShelf);
         opening=false;
         shelfTarget=null;
-        if (motion.isStarted()) motion.cancel();
-        reveal=0;
+        motion.cancel();
+        springRows.cancel();
+        spatial=reveal=0;
         expanded=false;
         holdingFolded=host.credentialWash || host.holdingRows();
         if (holdingFolded) {
@@ -484,17 +612,13 @@ final class PixelDock {
             // including replacements inserted before media measurement.
             if (host.holdingRows() && host.mediaContainer!=null
                     && host.mediaContainer.getParent() instanceof ViewGroup stack) {
-                for (int i=0;i<stack.getChildCount();i++) {
-                    View child=stack.getChildAt(i);
-                    String name=child.getClass().getName();
-                    if (name.endsWith("NotificationRow") || name.endsWith("NotificationShelf"))
-                        maskWhileHidden(child);
-                }
+                maskStack(stack);
             }
             for (View v:folded.keySet()) maskWhileHidden(v);
             if (host.credentialWash && indicationHidden && indication!=null) maskWhileHidden(indication);
         } else if (!faded.isEmpty()) resetFade();
-        if (!host.credentialWash && (indicationHidden || fadingIndication)) unmask();
+        if (keepPill) maskIndication();
+        else if (!host.credentialWash && (indicationHidden || fadingIndication)) unmask();
         if (button.getVisibility()!=View.INVISIBLE) {
             button.resetMotion();
             button.setVisibility(View.INVISIBLE);
@@ -529,20 +653,67 @@ final class PixelDock {
         }
     }
 
+    // The centered page is deliberately unset while paging. Mask every bound
+    // player in the strip until the large art itself leaves the music page.
     void coverBackground(boolean hide) {
-        View current=hide && host.motion.centeredPage!=null && !host.motion.sliding
-                ? host.motion.centeredPage.findViewById(artId) : null;
-        if (album!=current && album!=null) { album.setRenderEffect(null); cardTint=0; }
-        album=current;
-        if (album==null) return;
-        float opacity=PixelMotion.range(host.dockProgress(),.12f,.92f)*(1-host.backdrop.lyricAmount())
-                *(1-PixelMotion.range(host.pull,0,.15f))*(1-PixelMotion.range(reveal,.08f,.70f));
-        int alpha=Math.round(255*opacity);
+        int alpha=hide ? ShadeMotion.artMaskAlpha(host.dockProgress(),host.backdrop.lyricAmount(),host.pull,reveal) : 0;
+        carouselArt.clear();
+        if (alpha>0 && artId!=0 && host.nativeCard instanceof ViewGroup scroll
+                && scroll.getChildAt(0) instanceof ViewGroup strip) {
+            for (int i=0;i<strip.getChildCount();i++) {
+                View art=strip.getChildAt(i).findViewById(artId);
+                if (art!=null) carouselArt.add(art);
+            }
+        }
+        for (int i=maskedArt.size()-1;i>=0;i--) {
+            View old=maskedArt.get(i);
+            if (!carouselArt.contains(old)) {
+                old.setRenderEffect(null);
+                maskedArt.remove(i);
+            }
+        }
         int color=(palette.surface&0xffffff) | (alpha<<24);
-        if (color==cardTint) return;
+        RenderEffect effect=null;
+        for (int i=0;i<carouselArt.size();i++) {
+            View art=carouselArt.get(i);
+            boolean added=!maskedArt.contains(art);
+            if (!added && color==cardTint) continue;
+            if (added) maskedArt.add(art);
+            if (effect==null) effect=RenderEffect.createColorFilterEffect(
+                    new BlendModeColorFilter(color,BlendMode.SRC_ATOP));
+            art.setRenderEffect(effect);
+        }
         cardTint=color;
-        album.setRenderEffect(alpha==0 ? null : RenderEffect.createColorFilterEffect(
-                new BlendModeColorFilter(color,BlendMode.SRC_ATOP)));
+    }
+
+    // Recolor just the shelf's two masks. SystemUI owns the app glyphs,
+    // overflow dot, hit testing, animation and all notification row colors.
+    void tintShelf(boolean music) {
+        View bg=null,icons=null;
+        if (music && reveal>0 && host.pull<.15f && shelfTarget instanceof ViewGroup shelf) {
+            for (int i=0;i<shelf.getChildCount();i++) {
+                View child=shelf.getChildAt(i);
+                String name=child.getClass().getSimpleName();
+                if ("NotificationShelfBackgroundView".equals(name)) bg=child;
+                if ("NotificationShelfIconContainer".equals(name)) icons=child;
+            }
+        }
+        if (bg==null || icons==null) { bg=null; icons=null; }
+        if (shelfBackground!=null && bg!=shelfBackground) shelfBackground.setRenderEffect(null);
+        if (shelfIcons!=null && icons!=shelfIcons) shelfIcons.setRenderEffect(null);
+        if (bg!=null) {
+            int color=palette.shelfAccent();
+            if (bg!=shelfBackground || color!=shelfColor) {
+                bg.setRenderEffect(RenderEffect.createColorFilterEffect(new BlendModeColorFilter(color,BlendMode.SRC_IN)));
+                shelfColor=color;
+            }
+            if (icons!=shelfIcons || shelfInk!=palette.glyph) {
+                shelfInk=palette.glyph;
+                icons.setRenderEffect(RenderEffect.createColorFilterEffect(new BlendModeColorFilter(shelfInk,BlendMode.SRC_IN)));
+            }
+        }
+        shelfBackground=bg;
+        shelfIcons=icons;
     }
 
     private View toned;
@@ -578,6 +749,7 @@ final class PixelDock {
     }
 
     void close() {
+        compactContainer(false);
         tintShortcuts(false);
         coverBackground(false);
         bindArtist(null);
@@ -595,6 +767,7 @@ final class PixelDock {
         private int count=-1;
         private boolean open;
         private float pulse=1f,press;
+        private final SpringDriver pressure=new SpringDriver(value -> {press=value;invalidate();});
         private String label="通知";
         FoldButton() {
             super(host.root.getContext());
@@ -624,14 +797,13 @@ final class PixelDock {
         @Override public CharSequence getAccessibilityClassName(){return Button.class.getName();}
         @Override protected void drawableStateChanged() {
             super.drawableStateChanged();
-            press=isPressed()?1f:0f;
-            invalidate();
+            if (pressure!=null) pressure.press(press,isPressed());
         }
         void clickMotion() {
             bounce.cancel();bounce.setFloatValues(0f,1f);bounce.start();
         }
         void resetMotion() {
-            bounce.cancel();pulse=1f;press=0f;
+            bounce.cancel();pressure.cancel();pulse=1f;press=0f;
         }
         void state(boolean expanded,int number) {
             if (open==expanded && number==count) return;
@@ -650,8 +822,8 @@ final class PixelDock {
         @Override protected void onDraw(Canvas c) {
             float scale=Math.min(getHeight()/60f,getWidth()/200f);
             c.translate(getWidth()/2f,getHeight()/2f);
-            float wave=pulse>=1?0:(float)(-Math.cos(pulse*10.5)*Math.exp(-pulse*5));
-            c.scale(scale*(1f-.06f*press+.085f*wave),scale*(1f-.075f*press+.07f*wave));
+            float wave=pulse>=1?0:(float)(Math.sin(pulse*11)*Math.exp(-pulse*5));
+            c.scale(scale*(1f-.076f*press-.018f*wave),scale*(1f-.12f*press+.028f*wave));
             float half=(count>9?94f:91f)*(1-reveal)+87f*reveal+3*Math.max(0,-wave);
             float radius=26-press*9f-5*Math.max(0,-wave);
             capsule.set(-half,-26,half,26);
@@ -664,13 +836,13 @@ final class PixelDock {
             p.setColor(palette.rim);
             c.drawRoundRect(capsule,radius,radius,p);
             p.setStyle(Paint.Style.FILL);
-            if (pulse<.72f || press>0) {
+            if (pulse<.72f || press>.001f) {
                 int save=c.save();
                 clip.reset();clip.addRoundRect(capsule,radius,radius,Path.Direction.CW);
                 c.clipPath(clip);
                 p.setColor(palette.badge);
-                p.setAlpha(press>0?38:Math.round(55*(1-pulse/.72f)));
-                c.drawCircle(0,0,press>0?105:14+pulse*150,p);
+                p.setAlpha(Math.round(Math.max(38*press,46*(1-pulse/.72f))));
+                c.drawCircle(0,0,pulse<.72f?14+pulse*150:105,p);
                 c.restoreToCount(save);
             }
             int accent=palette.badge;
@@ -682,7 +854,7 @@ final class PixelDock {
             c.drawPath(badge,p);
             c.restore();
             c.scale(1.27f,1.27f);
-            float tilt=pulse>=1?0:(float)(Math.sin(pulse*17)*Math.exp(-pulse*3.8)*27);
+            float tilt=pulse>=1?0:(float)(Math.sin(pulse*17)*Math.exp(-pulse*3.8)*36);
             c.rotate(tilt,0,-6);
             p.setColor(palette.glyph);
             c.drawPath(bell,p);c.drawCircle(0,-6.8f,1.45f,p);

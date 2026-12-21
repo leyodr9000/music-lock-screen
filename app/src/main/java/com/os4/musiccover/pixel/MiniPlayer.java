@@ -1,12 +1,10 @@
 package com.os4.musiccover.pixel;
 
-import android.animation.ValueAnimator;
 import android.graphics.*;
 import android.media.session.PlaybackState;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.*;
-import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 
 /** A lockscreen-only shortcut. Playback and notification actions stay with the current session and SystemUI. */
@@ -16,8 +14,20 @@ final class MiniPlayer extends View {
     private final TextPaint paint=new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Rect crop=new Rect();
     private final RectF frame=new RectF();
-    private final Path clip=new Path(), triangle=new Path();
-    private final ValueAnimator slide=new ValueAnimator();
+    private final Path clip=new Path(), glyph=new Path();
+    private float press,icon,dragStart,mix=1,arrival=1;
+    private final SpringDriver entrance=new SpringDriver(v -> {arrival=v;scalePill();});
+    private Bitmap previousArt;
+    private String previousSong,previousArtist;
+    private final SpringDriver slide=new SpringDriver(v -> {page=v;invalidate();});
+    private final SpringDriver pressure=new SpringDriver(v -> {press=v;scalePill();invalidate();});
+    private final SpringDriver playback=new SpringDriver(v -> {icon=v;invalidate();});
+    private final SpringDriver track=new SpringDriver(v -> {
+        mix=v;
+        if (v==1) { previousArt=null;previousSong=previousArtist=null; }
+        invalidate();
+    });
+    private VelocityTracker velocity;
     private View row;
     private int original, shifted;
     private float downX,downY,page,direction=1;
@@ -36,9 +46,6 @@ final class MiniPlayer extends View {
         setVisibility(INVISIBLE);
         setFocusable(true);
         setClickable(true);
-        slide.setInterpolator(new PathInterpolator(.2f,0,0,1));
-        slide.addUpdateListener(a -> {page=(float)a.getAnimatedValue();invalidate();});
-        triangle.moveTo(-4,-8);triangle.lineTo(8,0);triangle.lineTo(-4,8);triangle.close();
     }
 
     void attach() {
@@ -53,7 +60,7 @@ final class MiniPlayer extends View {
 
     private View fadingCard;
     private float originalAlpha;
-    private boolean blending;
+    private boolean blending,waiting;
     void fadeCard(boolean active) {
         float rows=host.dock.rowsProgress();
         boolean unfolding=!active && host.compact() && isShown() && rows>0 && rows<1;
@@ -67,8 +74,20 @@ final class MiniPlayer extends View {
                 ? ShadeMotion.playerAlpha(host.motion.open) : ShadeMotion.miniPlayerAlpha(rows)));
     }
     void bind(boolean park) {
+        boolean pending=!host.visible;
+        if (waiting!=pending) {
+            waiting=pending;
+            setImportantForAccessibility(waiting ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            if (waiting) {
+                host.dock.resumeShortcuts();
+                ownsTouch=dragging=false;
+                cancelled=true;
+                releaseTracker();
+                pressure.cancel();press=0;scalePill();
+            }
+        }
         // Leave the native player on screen until the last frame of collapse.
-        if (!park || host.dock.rowsProgress()>0) restore();
+        if (waiting || !park || host.dock.rowsProgress()>0) restore();
         else if (!parked()) {
             restore();
             row=host.mediaContainer;
@@ -82,11 +101,19 @@ final class MiniPlayer extends View {
         float center=host.dock.centerY(h,h-59*dp);
         setX((host.root.getWidth()-getWidth())*.5f);
         setY(Math.min(h-nav-getHeight(),center-getHeight()*.5f));
-        boolean has=host.dock.hasRows();
+        boolean has=waiting ? available : host.dock.hasRows();
         if (!has && notifications) select(false);
         boolean active=host.playback!=null && host.playback.getState()==PlaybackState.STATE_PLAYING;
         if (getVisibility()!=VISIBLE || available!=has || art!=host.image || playing!=active
                 || !host.song.equals(song) || !host.artist.equals(artist) || badge!=host.dock.palette.badge) {
+            boolean shown=getVisibility()==VISIBLE && !blending && park;
+            if (shown && (!host.song.equals(song) || !host.artist.equals(artist) || host.tileChanged(art))) {
+                previousSong=song;previousArtist=artist;previousArt=art;
+                track.cancel();mix=0;
+                track.to(0,1,MotionSpring.FADE);
+            }
+            if (!shown) { playback.cancel();icon=active?1:0; }
+            else if (playing!=active) playback.to(icon,active?1:0,MotionSpring.DEFAULT);
             available=has; art=host.image; playing=active; song=host.song; artist=host.artist;
             badge=host.dock.palette.badge;
             describe();
@@ -94,14 +121,32 @@ final class MiniPlayer extends View {
         }
         // Drive both ends from one progress value, including a reversed tap.
         if (!park || blending || getVisibility()!=VISIBLE) {
-            animate().cancel();
+            if (!blending) {
+                entrance.cancel();
+                pressure.cancel();press=0;
+                arrival=park?1:0;
+            }
             float t=park ? 1 : ShadeMotion.capsuleAlpha(host.motion.open);
             setAlpha(t);
-            setScaleX(.79f+.21f*t);
-            setScaleY(.86f+.14f*t);
+            if (!park && host.wallpaper && t>0 && !entrance.running() && arrival==0)
+                entrance.move(0,1,MotionSpring.POP,false,0,0);
+            if (!host.wallpaper) { entrance.cancel();arrival=t; }
+            else if (park && !entrance.running()) arrival=1;
+            scalePill();
             setVisibility(t>0 ? VISIBLE : INVISIBLE);
             blending=!park;
         }
+        if (park) {
+            ShadeMotion.CompactReturn handoff=host.miniReturn;
+            float shortcut=handoff.fading() ? host.dock.shortcutAlpha() : -1;
+            setAlpha(handoff.alpha(host.pull,shortcut,android.os.SystemClock.uptimeMillis()));
+            if (handoff.fading() && !waiting) postInvalidateOnAnimation();
+        }
+    }
+
+    private void scalePill() {
+        setScaleX((.76f+.24f*arrival)*(1-.066f*press));
+        setScaleY((.72f+.28f*arrival)*(1-.11f*press));
     }
 
     private void describe() {
@@ -109,27 +154,34 @@ final class MiniPlayer extends View {
                 : song+"，"+artist+"，点小封面或歌名展开，点右侧按钮播放或暂停"+(available?"，滑动胶囊查看通知":""));
     }
     void hide() {
+        if (waiting) {
+            waiting=false;
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        }
         restore();
         fadeCard(false);
         if (getVisibility()!=VISIBLE && !blending) return;
         blending=false;
-        animate().cancel();slide.cancel();
+        slide.cancel();pressure.cancel();playback.cancel();track.cancel();entrance.cancel();
+        releaseTracker();
+        press=0;mix=1;previousArt=null;previousSong=previousArtist=null;
         page=0; notifications=false; dragging=false; ownsTouch=false; art=null;
         setVisibility(INVISIBLE);
     }
     void detach() { hide(); if (getParent()==host.root) host.root.removeView(this); }
 
-    private void select(boolean next) {
+    private void releaseTracker() {
+        if (velocity!=null) { velocity.recycle();velocity=null; }
+    }
+    private void select(boolean next) { select(next,0); }
+    private void select(boolean next,float speed) {
         notifications=next;
-        slide.cancel();
-        slide.setFloatValues(page,next?1f:0f);
-        slide.setDuration(290);
-        slide.start();
+        slide.move(page,next?1:0,MotionSpring.PAGE,false,0,speed);
         describe();
     }
     private boolean usable() {
         try {
-            return host.visible && !host.closed && host.compact() && host.entry.locked()
+            return !waiting && host.visible && !host.closed && host.compact() && host.pull==0 && host.entry.locked()
                     && !host.bouncerShowing() && !host.entry.inQuickSettings();
         } catch (Throwable unavailable) { return false; }
     }
@@ -169,38 +221,63 @@ final class MiniPlayer extends View {
         }
     }
 
+    private float span() { return vertical ? getHeight() : getWidth()*.87f; }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         float dx=event.getX()-downX,dy=event.getY()-downY;
+        if (velocity!=null) velocity.addMovement(event);
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 if (!usable() || !DockGeometry.pillHit(event.getX(),event.getY(),getWidth(),getHeight(),dp)) return false;
                 downX=event.getX();downY=event.getY();dragging=cancelled=false;
-                slide.cancel();
-                animate().scaleX(.96f).scaleY(.96f).setDuration(95).start();
+                releaseTracker();
+                velocity=VelocityTracker.obtain();
+                velocity.addMovement(event);
+                pressure.press(press,true);
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (!dragging && Math.max(Math.abs(dx),Math.abs(dy))>slop) {
                     if (!available) { cancelled=true; break; }
-                    vertical=Math.abs(dy)>Math.abs(dx);
+                    // A tap must not freeze a settling page. Take over only after slop,
+                    // retaining the axis and position of an interrupted swipe.
+                    if (page<=.001f || page>=.999f) {
+                        vertical=Math.abs(dy)>Math.abs(dx)*1.3f;
+                        direction=((vertical?dy:dx)>0?-1:1)*(notifications?-1:1);
+                    }
+                    dragStart=Math.min(1,Math.max(0,page));
+                    slide.cancel();
                     dragging=true;
-                    direction=((vertical?dy:dx)>0?-1:1)*(notifications?-1:1);
                 }
                 if (dragging && !cancelled) {
-                    float progress=(vertical ? dy/(getHeight()*.9f) : dx/(getWidth()*.6f))*direction;
-                    page=Math.min(1,Math.max(0,(notifications?1:0)-progress));
+                    float distance=vertical?dy:dx;
+                    if (dragStart==0 || dragStart==1)
+                        direction=(distance>0?-1:1)*(dragStart==1?-1:1);
+                    page=ShadeMotion.dragPage(dragStart,-distance*direction/span());
                     invalidate();
                 }
                 break;
             case MotionEvent.ACTION_POINTER_DOWN: cancelled=true; break;
             case MotionEvent.ACTION_CANCEL:
             case MotionEvent.ACTION_UP:
-                animate().scaleX(1).scaleY(1).setDuration(175).start();
+                pressure.press(press,false);
+                float speed=0;
+                if (velocity!=null && dragging) {
+                    velocity.computeCurrentVelocity(1000);
+                    float rate=(vertical ? velocity.getYVelocity() : velocity.getXVelocity())/span();
+                    speed=Math.max(-7f,Math.min(7f,-direction*rate));
+                }
+                releaseTracker();
                 if (cancelled || event.getActionMasked()!=MotionEvent.ACTION_UP || !usable()) select(notifications);
-                else if (dragging || Math.abs(dx)>slop) {
-                    boolean flip=available && dragging && Math.abs(vertical?dy:dx)>24*dp;
-                    select(flip?!notifications:notifications);
+                else if (dragging) {
+                    boolean next=available && ShadeMotion.snapPage(notifications,
+                            dragStart,page,speed,Math.abs(vertical?dy:dx)/dp);
+                    boolean flip=next!=notifications;
+                    if (page<=0 && speed<0 || page>=1 && speed>0) speed*=.12f;
+                    select(next,speed);
                     if (flip) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                } else if (Math.abs(dy)<slop) {
+                } else if (page>.1f && page<.9f) {
+                    select(page>=.5f && available);
+                } else if (Math.abs(dx)<slop && Math.abs(dy)<slop) {
                     if (!notifications && DockGeometry.playButton(downX,downY,getWidth(),getHeight(),dp)
                             && DockGeometry.playButton(event.getX(),event.getY(),getWidth(),getHeight(),dp)) toggle();
                     else performClick();
@@ -247,35 +324,67 @@ final class MiniPlayer extends View {
         c.restore();
     }
 
+    private void drawTrack(Canvas c,DockPalette colors,float w,Bitmap bitmap,String title,
+                           String subtitle,float opacity,float dy) {
+        int alpha=Math.round(255*opacity);
+        if (alpha==0) return;
+        paint.setColor(colors.badge);paint.setAlpha(alpha);c.drawCircle(29,29,20,paint);
+        if (bitmap!=null && !bitmap.isRecycled()) {
+            int edge=Math.min(bitmap.getWidth(),bitmap.getHeight());
+            int x=(bitmap.getWidth()-edge)/2,y=(bitmap.getHeight()-edge)/2;
+            crop.set(x,y,x+edge,y+edge);
+            frame.set(10,10,48,48);clip.reset();clip.addCircle(29,29,19,Path.Direction.CW);
+            c.save();c.clipPath(clip);c.drawBitmap(bitmap,crop,frame,paint);c.restore();
+        } else text(c,"♪",22,29,19,18,(colors.glyph&0xffffff)|(alpha<<24),true);
+        c.save();
+        c.clipRect(54,6,w-52,48);
+        text(c,title,57,(subtitle.isEmpty()?28:19)+dy,14,w-114,(colors.ink&0xffffff)|(alpha<<24),true);
+        text(c,subtitle,57,36+dy,12,w-114,(colors.arrow&0xffffff)|(alpha<<24),false);
+        c.restore();
+    }
+
     @Override protected void onDraw(Canvas c) {
         DockPalette colors=host.dock.palette;
         float w=getWidth()/dp;
         c.scale(dp,dp);
+        float t=Math.min(1,Math.max(0,page));
+        float stretch=4*t*(1-t);
+        // Overshoot only within the content padding. Never expose the next page.
+        float shift=t+Math.max(-.035f,Math.min(.035f,(page-t)*.55f));
+        float radius=27-9*press+3*stretch;
         frame.set(1,2,w-1,56);
         paint.setStyle(Paint.Style.FILL);paint.setColor(colors.surface);
-        c.drawRoundRect(frame,27,27,paint);
+        c.drawRoundRect(frame,radius,radius,paint);
         paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(.75f);paint.setColor(colors.rim);
-        c.drawRoundRect(frame,27,27,paint);
+        c.drawRoundRect(frame,radius,radius,paint);
         paint.setStyle(Paint.Style.FILL);
-        clip.reset();clip.addRoundRect(frame,27,27,Path.Direction.CW);c.clipPath(clip);
+        clip.reset();clip.addRoundRect(frame,radius,radius,Path.Direction.CW);c.clipPath(clip);
         int save=c.save();
-        c.translate(vertical?0:-direction*w*page,vertical?-direction*58*page:0);
-        paint.setColor(colors.badge);c.drawCircle(29,29,20,paint);
-        if (art!=null && !art.isRecycled()) {
-            int edge=Math.min(art.getWidth(),art.getHeight());
-            int x=(art.getWidth()-edge)/2,y=(art.getHeight()-edge)/2;
-            crop.set(x,y,x+edge,y+edge);
-            frame.set(10,10,48,48);clip.reset();clip.addCircle(29,29,19,Path.Direction.CW);
-            c.save();c.clipPath(clip);c.drawBitmap(art,crop,frame,paint);c.restore();
-        } else text(c,"♪",22,29,19,18,colors.glyph,true);
-        text(c,song,57,artist.isEmpty()?28:19,14,w-114,colors.ink,true);
-        text(c,artist,57,36,12,w-114,colors.arrow,false);
+        c.translate(vertical?0:-direction*w*shift,vertical?-direction*58*shift:0);
+        if (mix<1 && previousSong!=null)
+            drawTrack(c,colors,w,previousArt,previousSong,previousArtist,1-mix,-10*mix);
+        drawTrack(c,colors,w,art,song,artist,mix,10*(1-mix));
         c.save();c.translate(w-28,29);
-        paint.setColor(colors.badge);c.drawCircle(0,0,19,paint);paint.setColor(colors.glyph);
-        if (playing) {c.drawRoundRect(-6,-7,-1.5f,7,2,2,paint);c.drawRoundRect(1.5f,-7,6,7,2,2,paint);}
-        else c.drawPath(triangle,paint);
+        float morph=(float)Math.sin(icon*Math.PI);
+        paint.setColor(colors.badge);
+        c.drawRoundRect(-19,-19,19,19,19-6*morph,19-6*morph,paint);
+        paint.setColor(colors.glyph);
+        c.rotate(-10*morph);
+        // Two adjoining halves of the play triangle separate into pause bars.
+        glyph.reset();
+        glyph.moveTo(-4-2*icon,-8+icon);
+        glyph.lineTo(2-3.5f*icon,-4-3*icon);
+        glyph.lineTo(2-3.5f*icon,4+3*icon);
+        glyph.lineTo(-4-2*icon,8-icon);
+        glyph.close();
+        glyph.moveTo(2-.5f*icon,-4-3*icon);
+        glyph.lineTo(8-2*icon,-7*icon);
+        glyph.lineTo(8-2*icon,7*icon);
+        glyph.lineTo(2-.5f*icon,4+3*icon);
+        glyph.close();
+        c.drawPath(glyph,paint);
         c.restore();
-        if (page>0) {
+        if (t>0) {
             c.translate(vertical?0:direction*w,vertical?direction*58:0);
             drawNotificationPage(c,w,colors);
         }
@@ -283,7 +392,7 @@ final class MiniPlayer extends View {
         if (available) {
             float mid=w*.5f;
             paint.setColor(colors.rim);c.drawRoundRect(mid-10,49,mid+10,51.5f,2,2,paint);
-            paint.setColor(colors.badge);c.drawRoundRect(mid-10+11*page,49,mid-1+11*page,51.5f,2,2,paint);
+            paint.setColor(colors.badge);c.drawRoundRect(mid-10+11*t-3*stretch,49,mid-1+11*t+3*stretch,51.5f,2,2,paint);
         }
     }
 }

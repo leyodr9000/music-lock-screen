@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Music Lock Screen</string>
-    <string name="module_description">Album art, lyrics and media controls for the Pixel / PixelOS 17 lock screen · Based on zyl6932/HyperMusicCover</string>
+    <string name="module_description">Lock screen music for Pixel on Android 16 (experimental), Android 17 and PixelOS 17 · Based on zyl6932/HyperMusicCover</string>
     <string name="about_source_code_summary">https://github.com/zyl6932/HyperMusicCover</string>
     <string name="about_telegram">Telegram Group</string>
     <string name="about_telegram_summary">https://t.me/HyperMusicCover</string>

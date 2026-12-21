@@ -25,6 +25,15 @@ class LockOptionsTest {
         assertFalse(full.resetDisplay().fullShade)
     }
 
+    @Test fun fingerprintModePersistsAcrossEditsAndResetsWithDisplay() {
+        assertEquals(0, LockOptions().fingerprint)
+        for (mode in 1..2) {
+            val choice = LockOptions(fingerprint = mode).copy(clock = false)
+            assertEquals(mode, choice.fingerprint)
+            assertEquals(0, choice.resetDisplay().fingerprint)
+        }
+    }
+
     @Test fun displayResetPreservesMasterAndConsent() {
         for (enabled in listOf(true,false)) for (network in listOf(true,false)) {
             val altered = LockOptions(enabled = enabled, online = network, keep = false, gap = 48, seconds = 120, sweep = false,

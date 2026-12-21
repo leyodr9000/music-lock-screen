@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">音乐锁屏</string>
-    <string name="module_description">Pixel / PixelOS 17 锁屏音乐封面、歌词与播放控制 · 基于 zyl6932/HyperMusicCover</string>
+    <string name="module_description">Pixel Android 16（实验性）、17 和 PixelOS 17 锁屏音乐封面、歌词与播放控制 · 基于 zyl6932/HyperMusicCover</string>
     <string name="about_source_code_summary">https://github.com/zyl6932/HyperMusicCover</string>
     <string name="about_telegram">Telegram群组</string>
     <string name="about_telegram_summary">https://t.me/HyperMusicCover</string>

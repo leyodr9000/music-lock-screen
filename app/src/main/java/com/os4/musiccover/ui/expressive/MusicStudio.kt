@@ -22,6 +22,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -37,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,7 +66,7 @@ import kotlin.math.*
 internal data class LockOptions(
     val enabled: Boolean = true, val cover: Boolean = true, val style: Int = 0, val coverChoice: Int = 0,
     val bias: Float = .34f, val clock: Boolean = true, val compact: Boolean = true, val lyrics: Boolean = true,
-    val fullShade: Boolean = false,
+    val fullShade: Boolean = false, val fingerprint: Int = 0,
     val keep: Boolean = true, val translate: Boolean = true, val online: Boolean = false,
     val gap: Int = 22, val seconds: Int = 0, val sweep: Boolean = true,
     val align: Int = 0, val size: Float = 25f, val neighborSize: Float = surroundingDefault(size),
@@ -75,6 +78,7 @@ internal data class LockOptions(
         .putBoolean(if (remote) "online" else "lock_online", online)
         .putInt("cover_choice", coverChoice)
         .putBoolean("notification_full_shade", fullShade)
+        .putInt("fingerprint_style", fingerprint)
         .putBoolean("cover", cover).putInt("style", style).putFloat("bias", bias)
         .putBoolean("lyrics", lyrics).putBoolean("translation", translate)
         .putBoolean("compact_player", compact).putBoolean("lyric_clock", clock).putBoolean("lyric_keep", keep)
@@ -92,6 +96,7 @@ internal data class LockOptions(
                 enabled = p.getBoolean("lock_enabled", true),
                 coverChoice = p.getInt("cover_choice", 0),
                 fullShade = p.getBoolean("notification_full_shade", false),
+                fingerprint = p.getInt("fingerprint_style", 0).takeIf { it in 0..2 } ?: 0,
                 cover = p.getBoolean("cover", true), style = p.getInt("style", 0).coerceIn(0, 2),
                 bias = p.getFloat("bias", .34f).coerceIn(0f, 1f), clock = p.getBoolean("lyric_clock", true),
                 compact = p.getBoolean("compact_player", true), lyrics = p.getBoolean("lyrics", true), keep = p.getBoolean("lyric_keep", true),
@@ -106,8 +111,34 @@ internal data class LockOptions(
     }
 }
 
-private enum class Sheet { COVER, NOTIFICATIONS, HOLD, THEME, HELP, RESET, NETWORK, RESTART, DIAGNOSTICS }
-private enum class StudioPage { HOME, STYLE, PROVIDERS }
+private enum class Sheet { COVER, FINGERPRINT, NOTIFICATIONS, HOLD, THEME, HELP, RESET, NETWORK, RESTART, DIAGNOSTICS }
+private enum class StudioPage { HOME, STYLE, PROVIDERS, ABOUT }
+
+internal fun MotionScheme.pageMotion(forward: Boolean): ContentTransform {
+    val sign = if (forward) 1 else -1
+    return (slideInHorizontally(spring(.59f, 360f)) { it * sign / 10 } +
+        scaleIn(spring(.46f, 330f), initialScale = .90f) +
+        fadeIn(defaultEffectsSpec())) togetherWith
+        (slideOutHorizontally(defaultSpatialSpec()) { -it * sign / 10 } +
+            fadeOut(fastEffectsSpec()))
+}
+
+@Composable
+private fun Reveal(visible: Boolean, content: @Composable () -> Unit) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(spring(.64f, 380f), expandFrom = Alignment.Top) +
+            fadeIn(motion.slowEffectsSpec()),
+        exit = shrinkVertically(motion.defaultSpatialSpec(), shrinkTowards = Alignment.Top) +
+            fadeOut(motion.fastEffectsSpec())
+    ) { content() }
+}
+
+@Composable
+private fun studioColor(color: Color) =
+    animateColorAsState(color, MaterialTheme.motionScheme.fastEffectsSpec())
+
 private enum class Sync { WAITING, SAVING, SAVED, FAILED }
 
 @Composable
@@ -149,6 +180,19 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
     }
     val service by LsposedService.service.collectAsState()
     var retry by remember { mutableIntStateOf(0) }
+    val view = LocalView.current
+    var check by remember { mutableIntStateOf(0) }
+    var fingerprintState by remember { mutableStateOf("") }
+    DisposableEffect(view) {
+        val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { if (it) check++ }
+        view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+        onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
+    }
+    LaunchedEffect(check, service, sheet == Sheet.FINGERPRINT) {
+        fingerprintState = requestSystemUi(context, fingerprintOnly = true)
+    }
+    val conflict = fingerprintState in setOf("alpha", "size", "transform", "drawable")
+    val unavailable = fingerprintState == "unsupported"
     var sync by remember { mutableStateOf(Sync.WAITING) }
     LaunchedEffect(service, options, retry) {
         val current = service
@@ -170,22 +214,17 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
         var page by rememberSaveable { mutableStateOf(StudioPage.HOME) }
         fun home() { page = StudioPage.HOME }
         BackHandler(enabled = page != StudioPage.HOME) { home() }
-        var about by rememberSaveable { mutableStateOf(false) }
-        if (about) {
-            ProjectAbout { about = false }
-            return@MaterialExpressiveTheme
-        }
+        val motion = MaterialTheme.motionScheme
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         var restarting by remember { mutableStateOf(false) }
         AnimatedContent(page, Modifier.fillMaxSize(), label = "studio navigation",
             transitionSpec = {
-                val sign = if (targetState != StudioPage.HOME) 1 else -1
-                (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it * sign / 5 } +
-                    fadeIn(tween(210, 80))) togetherWith
-                    (slideOutHorizontally(tween(300)) { -it * sign / 6 } + fadeOut(tween(120)))
+                motion.pageMotion(targetState != StudioPage.HOME)
             }) { destination ->
-            if (destination == StudioPage.PROVIDERS) {
+            if (destination == StudioPage.ABOUT) {
+                ProjectAbout(::home)
+            } else if (destination == StudioPage.PROVIDERS) {
                 LyricProviders(::home)
             } else if (destination == StudioPage.STYLE) {
                 LyricStylePage(options, ::edit, sync, { retry++ }, ::home)
@@ -230,7 +269,7 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                                     DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Rounded.Info, null) },
                                         text = { Text(str(R.string.music_about, str(R.string.app_name))) },
-                                        onClick = { expanded = false; about = true })
+                                        onClick = { expanded = false; page = StudioPage.ABOUT })
                                 }
                             }
                         }
@@ -259,6 +298,12 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                                 Setting(R.string.music_clock, Icons.Rounded.Schedule, s.clock) {
                                     edit(s.copy(clock = it))
                                 }
+                                LinkRow(R.string.music_fingerprint, Icons.Rounded.Fingerprint,
+                                    detail = if (conflict) str(R.string.music_fp_external) else null,
+                                    value = str(if (conflict || unavailable) R.string.music_fp_skip
+                                        else fingerprintLabels[s.fingerprint])) {
+                                    sheet = Sheet.FINGERPRINT
+                                }
                                 Setting(R.string.music_compact, Icons.Rounded.PlayCircle, s.compact) {
                                     edit(s.copy(compact = it))
                                 }
@@ -273,7 +318,7 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                                 LinkRow(R.string.music_provider_title, Icons.Rounded.Extension) {
                                     page = StudioPage.PROVIDERS
                                 }
-                                AnimatedVisibility(s.lyrics) {
+                                Reveal(s.lyrics) {
                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         LinkRow(R.string.music_format, Icons.Rounded.FormatSize,
                                             detail = str(R.string.music_format_summary, str(alignLabels[s.align]),
@@ -313,17 +358,30 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
             Sheet.COVER -> OptionsSheet(R.string.music_album, ::dismiss) {
                 val s = options
                 Group { Setting(R.string.music_cover, Icons.Rounded.Album, s.cover) { edit(s.copy(cover = it)) } }
-                AnimatedVisibility(s.cover) {
+                Reveal(s.cover) {
                     Column(Modifier.padding(top = 18.dp)) {
                         Choices(coverLabels, s.style,
                             listOf(Icons.Rounded.Fullscreen, Icons.Rounded.CropSquare, Icons.Rounded.Wallpaper)) {
                             // Re-selecting the current style also leaves the lyric or collapsed page.
                             edit(s.copy(style = it, coverChoice = s.coverChoice + 1))
                         }
-                        AnimatedVisibility(s.style == 0) {
+                        Reveal(s.style == 0) {
                             Adjust(R.string.cover_bias, s.bias, 0f..1f, true) { edit(s.copy(bias = it)) }
                         }
                     }
+                }
+            }
+            Sheet.FINGERPRINT -> OptionsSheet(R.string.music_fingerprint, ::dismiss) {
+                if (conflict || unavailable) {
+                    Text(str(if (conflict) R.string.music_fp_conflict else R.string.music_fp_unsupported),
+                        style = MaterialTheme.typography.bodyLarge)
+                } else {
+                    Choices(fingerprintLabels, options.fingerprint,
+                        listOf(Icons.Rounded.Circle, Icons.Rounded.Fingerprint, Icons.Rounded.VisibilityOff)) {
+                        edit(options.copy(fingerprint = it))
+                    }
+                    Text(str(R.string.music_fingerprint_hint), Modifier.padding(top = 16.dp),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Sheet.NOTIFICATIONS -> OptionsSheet(R.string.music_notifications, ::dismiss) {
@@ -343,7 +401,7 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                         edit(s.copy(keep = it))
                     }
                 }
-                AnimatedVisibility(s.keep) {
+                Reveal(s.keep) {
                     HoldDuration(s.seconds) { edit(s.copy(seconds = it)) }
                 }
             }
@@ -413,10 +471,10 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
 @Composable
 private fun Master(enabled: Boolean, sync: Sync, update: (Boolean) -> Unit) {
     val c = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (enabled) c.primaryContainer else c.surfaceContainerHigh)
-    val fg by animateColorAsState(if (enabled) c.onPrimaryContainer else c.onSurfaceVariant)
+    val bg by studioColor(if (enabled) c.primaryContainer else c.surfaceContainerHigh)
+    val fg by studioColor(if (enabled) c.onPrimaryContainer else c.onSurfaceVariant)
     val twist by animateFloatAsState(if (enabled) 0f else -42f,
-        MaterialTheme.motionScheme.defaultSpatialSpec(), label = "logo rotation")
+        spring(.4f, 430f), label = "logo rotation")
     val label = str(R.string.music_master)
     Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(32.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 108.dp)
@@ -424,10 +482,10 @@ private fun Master(enabled: Boolean, sync: Sync, update: (Boolean) -> Unit) {
             .toggleable(enabled, role = Role.Switch, onValueChange = update)
             .padding(start = 15.dp, end = 17.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            val accent by animateColorAsState(if (enabled) c.primary else c.outline)
+            val accent by studioColor(if (enabled) c.primary else c.outline)
             // The adaptive mask includes extra space around the symbol for launcher motion.
             Icon(painterResource(R.drawable.ic_launcher_monochrome), null,
-                Modifier.size(68.dp).rotate(twist).scale(1.78f), tint = accent)
+                Modifier.size(68.dp).rotate(twist).scale(1.78f + twist * .005f), tint = accent)
             Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
                 Text(str(if (enabled) R.string.music_on else R.string.music_off),
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -461,6 +519,7 @@ private fun Master(enabled: Boolean, sync: Sync, update: (Boolean) -> Unit) {
     HorizontalDivider(Modifier.padding(start = 62.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(.65f))
 }
 
+private val fingerprintLabels = listOf(R.string.music_fp_default, R.string.music_fp_icon, R.string.music_fp_hidden)
 private val coverLabels = listOf(R.string.music_full, R.string.music_square, R.string.music_wall)
 private val alignLabels = listOf(R.string.lyrics_align_left, R.string.lyrics_align_center, R.string.lyrics_align_right)
 
@@ -493,15 +552,18 @@ private val alignLabels = listOf(R.string.lyrics_align_left, R.string.lyrics_ali
     val c = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val compression by animateFloatAsState(if (pressed) .952f else 1f,
+        spring(.41f, 560f), label = "row compression")
     val curve by animateDpAsState(if (pressed) 30.dp else 6.dp,
         MaterialTheme.motionScheme.fastSpatialSpec(), label = "row press")
-    val bg by animateColorAsState(if (pressed) c.secondaryContainer else c.surfaceContainer)
-    val ink by animateColorAsState(if (checked == false) c.onSurfaceVariant else c.primary)
+    val bg by studioColor(if (pressed) c.secondaryContainer else c.surfaceContainer)
+    val ink by studioColor(if (checked == false) c.onSurfaceVariant else c.primary)
     val behavior = if (checked == null) Modifier.clickable(interactionSource = source,
         indication = LocalIndication.current, role = Role.Button, onClick = click)
     else Modifier.toggleable(checked, interactionSource = source, indication = LocalIndication.current,
         role = Role.Switch) { click() }
     Row(Modifier.fillMaxWidth().heightIn(min = if (detail == null) 60.dp else 72.dp)
+        .graphicsLayer { scaleX = compression; scaleY = 1f + 1.55f * (compression - 1f) }
         .clip(RoundedCornerShape(curve.coerceAtLeast(0.dp))).background(bg).then(behavior)
         .padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = ink, modifier = Modifier.size(24.dp))
@@ -611,17 +673,23 @@ private val alignLabels = listOf(R.string.lyrics_align_left, R.string.lyrics_ali
     val c = MaterialTheme.colorScheme
     val corner by animateDpAsState(if (active) 28.dp else 7.dp,
         MaterialTheme.motionScheme.fastSpatialSpec(), label = "choice corner")
-    val tint by animateColorAsState(if (active) c.primary else c.surfaceContainerHighest)
-    val ink by animateColorAsState(if (active) c.onPrimary else c.onSurfaceVariant)
-    val start = if (first) 28.dp else corner
-    val end = if (last) 28.dp else corner
+    val tint by studioColor(if (active) c.primary else c.surfaceContainerHighest)
+    val ink by studioColor(if (active) c.onPrimary else c.onSurfaceVariant)
+    val start = if (first) 28.dp else corner.coerceAtLeast(0.dp)
+    val end = if (last) 28.dp else corner.coerceAtLeast(0.dp)
+    val motion = MaterialTheme.motionScheme
     val shape = if (vertical) RoundedCornerShape(start, start, end, end)
         else RoundedCornerShape(start, end, end, start)
     Row(modifier.heightIn(min = 48.dp).clip(shape).background(tint)
         .selectable(active, role = Role.RadioButton, onClick = choose)
         .padding(horizontal = 5.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (active) Icons.Rounded.Check else icon, null, Modifier.size(19.dp), tint = ink)
+        AnimatedContent(active, label = "choice icon", transitionSpec = {
+            (scaleIn(spring(.38f, 550f), initialScale = .5f) + fadeIn(motion.defaultEffectsSpec())) togetherWith
+                (scaleOut(motion.fastSpatialSpec(), targetScale = .76f) + fadeOut(motion.fastEffectsSpec()))
+        }) { checked ->
+            Icon(if (checked) Icons.Rounded.Check else icon, null, Modifier.size(19.dp), tint = ink)
+        }
         Spacer(Modifier.width(5.dp))
         Text(name, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, color = ink)
     }
@@ -645,16 +713,18 @@ private val holdTimes = listOf(15, 30, 60, 120, 300, 600, 1800, 0)
                     val selected = seconds == time
                     val radius by animateDpAsState(if (selected) 28.dp else 14.dp,
                         MaterialTheme.motionScheme.fastSpatialSpec(), label = "duration shape")
-                    val bg by animateColorAsState(if (selected) colors.primary else colors.surfaceContainerHigh)
-                    val ink by animateColorAsState(if (selected) colors.onPrimary else colors.onSurface)
+                    val bg by studioColor(if (selected) colors.primary else colors.surfaceContainerHigh)
+                    val ink by studioColor(if (selected) colors.onPrimary else colors.onSurface)
                     Row(Modifier.weight(1f).fillMaxHeight().heightIn(min = 50.dp)
                         .clip(RoundedCornerShape(radius)).background(bg)
                         .selectable(selected, role = Role.RadioButton) { select(time) }
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        if (selected) {
-                            Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = ink)
-                            Spacer(Modifier.width(6.dp))
+                        val motion = MaterialTheme.motionScheme
+                        AnimatedVisibility(selected,
+                            enter = expandHorizontally(motion.fastSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                            exit = shrinkHorizontally(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec())) {
+                            Icon(Icons.Rounded.Check, null, Modifier.padding(end = 6.dp).size(18.dp), tint = ink)
                         }
                         Text(holdLabel(time), color = ink, style = MaterialTheme.typography.labelLarge,
                             textAlign = TextAlign.Center)
@@ -687,27 +757,26 @@ private val holdTimes = listOf(15, 30, 60, 120, 300, 600, 1800, 0)
     }
 }
 
+private suspend fun requestSystemUi(context: Context, fingerprintOnly: Boolean = false): String {
+    val result = kotlinx.coroutines.CompletableDeferred<String?>()
+    val request = Intent(context.packageName + ".PIXEL_REPORT")
+        .putExtra("fingerprintOnly", fingerprintOnly)
+        .setPackage("com.android.systemui").addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
+    val receiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) { result.complete(resultData) }
+    }
+    return try {
+        val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+        context.sendOrderedBroadcast(request, null, options, receiver, null, Activity.RESULT_CANCELED, null, null)
+        kotlinx.coroutines.withTimeoutOrNull(2500) { result.await() }.orEmpty()
+    } catch (_: RuntimeException) { "" }
+}
+
 @Composable
 private fun DiagnosticDialog(dismiss: () -> Unit) {
     val context = LocalContext.current
     var report by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-        val result = kotlinx.coroutines.CompletableDeferred<String?>()
-        val request = Intent(context.packageName + ".PIXEL_REPORT")
-            .setPackage("com.android.systemui").addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) {
-                result.complete(resultData)
-            }
-        }
-        try {
-            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
-            context.sendOrderedBroadcast(request, null, options, receiver, null, Activity.RESULT_CANCELED, null, null)
-            report = kotlinx.coroutines.withTimeoutOrNull(2500) { result.await() }.orEmpty()
-        } catch (_: RuntimeException) {
-            report = ""
-        }
-    }
+    LaunchedEffect(Unit) { report = requestSystemUi(context) }
     val text = report
     AlertDialog(onDismissRequest = dismiss,
         icon = { Icon(Icons.Rounded.Troubleshoot, null) },
@@ -719,10 +788,13 @@ private fun DiagnosticDialog(dismiss: () -> Unit) {
                 else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(str(R.string.music_diag_hint), style = MaterialTheme.typography.bodyMedium)
                     Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                        Text(text, style = MaterialTheme.typography.bodySmall,
-                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp)
-                                .verticalScroll(rememberScrollState()).padding(14.dp))
+                        val chunks = remember(text) { text.lines().chunked(10).map { it.joinToString("\n") } }
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp), contentPadding = PaddingValues(14.dp)) {
+                            items(chunks) { chunk ->
+                                Text(chunk, style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                            }
+                        }
                     }
                 }
             }

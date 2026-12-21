@@ -71,7 +71,7 @@ final class DockPalette {
         applied=fromClock=toClock=0;
     }
 
-    private void clearFingerprint() {
+    void clearFingerprint() {
         if (fingerprintTint!=null) fingerprintTint.setRenderEffect(null);
         fingerprintTint=null;
         fingerprintColor=0;
@@ -79,7 +79,7 @@ final class DockPalette {
 
     private void tintFingerprint(int value) {
         View icon=host.fingerprint;
-        if (host.entry.scene!=null || icon==null || !icon.isShown()) {
+        if (!host.guard.stock() || host.fingerprintStyle!=0 || host.entry.scene!=null || icon==null || !icon.isShown()) {
             clearFingerprint();
             return;
         }
@@ -109,7 +109,7 @@ final class DockPalette {
         // A returning page already has a sampled album. Do not fade from
         // wallpaper colors again. Leave ongoing changes between songs intact.
         if (resume && tinted==null && old!=next) {
-            started=SystemClock.elapsedRealtime()-PixelMotion.ART_MS;
+            started=0;
             frame();
         }
         if (!stage || host.pull>=.24f) {
@@ -129,9 +129,9 @@ final class DockPalette {
             boolean rebind=tinted==null && tint && host.entry.scene==null && (resume || host.motion.open==1);
             fromClock=tinted==null ? clockColor : applied;
             toClock=goal;
-            clockStart=rebind ? now-PixelMotion.ART_MS : now;
+            clockStart=rebind ? 0 : now;
         }
-        float t=PixelMotion.range(now-clockStart,0,PixelMotion.ART_MS);
+        float t=clockStart==0 ? 1 : PixelMotion.artBlend(now-clockStart);
         if (t>=1 && goal==clockColor) { clearClock(); return; }
         int value=DockColors.blend(fromClock,goal,t);
         if (tint) tintFingerprint(value); else clearFingerprint();
@@ -176,6 +176,10 @@ final class DockPalette {
                     || key.equals("small_clock") || key.equals("clock_view");
         } catch (android.content.res.Resources.NotFoundException ignored) { return false; }
     }
+
+    int shelfAccent() { return useArt ? badge : DockColors.albumClock(album,badge); }
+
+    boolean fingerprintTinted() { return fingerprintTint!=null; }
 
     String diagnostics() {
         return "clock="+(clock==null?"unavailable":clock.getClass().getSimpleName())
@@ -269,7 +273,7 @@ final class DockPalette {
 
     void frame() {
         if (old==next) return;
-        float t=PixelMotion.range(SystemClock.elapsedRealtime()-started,0,PixelMotion.ART_MS);
+        float t=started==0 ? 1 : PixelMotion.artBlend(SystemClock.elapsedRealtime()-started);
         surface=DockColors.blend(old.surface,next.surface,t);
         ink=DockColors.blend(old.ink,next.ink,t);
         badge=DockColors.blend(old.badge,next.badge,t);

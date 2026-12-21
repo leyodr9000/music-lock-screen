@@ -23,6 +23,60 @@ class TrackIdentityTest {
         dur: Long = 240_000L, mediaId: String = "",
     ): TrackIdentity = TrackIdentity.of(pkg, title, artist, album, dur, mediaId)
 
+    @Test fun staleOwnerRetryIsBoundedAndRequiresPlayback() {
+        val retry = BridgeRetry()
+        assertFalse(retry.claim(0, false, true))
+        assertFalse(retry.claim(0, true, false))
+        assertTrue(retry.claim(1, true, true))
+        assertFalse(retry.claim(60001, true, true))
+        retry.resetTrack()
+        assertFalse(retry.claim(5000, true, true))
+        assertTrue(retry.claim(60001, true, true))
+    }
+
+    @Test fun historyCapsEventsAndHidesUnknownPackagesAndMediaIds() {
+        val trace = LyricTrace()
+        repeat(300) { trace.event("event-$it") }
+        val report = trace.snapshot()
+        assertTrue(report.contains("evictedEvents=44"))
+        assertFalse(report.contains("event-43\n"))
+        assertTrue(report.indexOf("event-299") < report.indexOf("event-44"))
+        assertEquals("other", LyricTrace.player("private.app"))
+        assertEquals("numeric", LyricTrace.idKind("12345"))
+        assertEquals("mixed", LyricTrace.idKind("song:12345"))
+        assertEquals("absent", LyricTrace.idKind(null))
+    }
+
+    @Test fun diagnosticsDifferentiateTitleAndArtistMismatch() {
+        val track = id(null, "Example song", "Example singer")
+        assertFalse(track.matches("Different song", "Example singer", false))
+        assertFalse(track.matches("Example song", "Different singer", false))
+        assertTrue(track.matches("Example song", null, false))
+        assertTrue(track.matches("Example song", "Example singer", false))
+    }
+
+    @Test fun traceKeepsTheSwitchFromMissingToLateLyricsAfterUnlock() {
+        val trace = LyricTrace()
+        trace.begin("0/0/0")
+        trace.scheduled()
+        trace.result("none")
+        trace.frame("empty")
+        trace.begin("0/3/1")
+        trace.scheduled()
+        trace.result("waiting")
+        trace.scheduled()
+        trace.result("published")
+        trace.frame("drawn")
+        trace.unbind()
+        trace.frame("empty")
+        val report = trace.snapshot()
+        assertTrue(report.contains("track#1 page=empty attempts=1 before=0/0/0 none"))
+        assertTrue(report.contains("track#2 page=drawn attempts=2 before=0/3/1 published"))
+        repeat(LyricTrace.TRACKS - 1) { trace.begin("1/3/1") }
+        assertFalse(trace.snapshot().contains("track#1 "))
+        assertTrue(trace.snapshot().contains("track#2 "))
+    }
+
     // ------------------------------------------------------------------ #127
 
     private val jianxin = "剑心 (电视剧《古剑奇谭》片头曲) - 张杰"

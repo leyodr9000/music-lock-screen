@@ -4,7 +4,7 @@ import java.util.ArrayDeque;
 
 /** A small, process-local history. No logcat, notification data, player names or song text. */
 final class PixelReport {
-    private static final int LIMIT=40;
+    static final int LIMIT=256;
     private final ArrayDeque<String> history=new ArrayDeque<>(LIMIT);
     private String lastReason="";
     private int lastCards, lastPage, lastSessions;

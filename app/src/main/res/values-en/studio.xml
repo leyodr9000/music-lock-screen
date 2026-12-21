@@ -32,6 +32,15 @@
     <string name="music_full_shade">Full shade</string>
     <string name="music_half_hint">The player moves up to show notifications on the lock screen. Tap again to collapse.</string>
     <string name="music_full_hint">Open the full notification shade. Swipe up to return to the lock screen.</string>
+    <string name="music_fingerprint">Fingerprint icon</string>
+    <string name="music_fp_default">Default</string>
+    <string name="music_fp_icon">Icon only</string>
+    <string name="music_fp_hidden">Hidden</string>
+    <string name="music_fingerprint_hint">Applies to artwork and lyrics. The sensor still works when hidden. Taps in its area won’t activate the player.</string>
+    <string name="music_fp_external">Custom fingerprint style detected</string>
+    <string name="music_fp_skip">Skipped</string>
+    <string name="music_fp_conflict">Keeping the existing custom fingerprint style. Tinting and hiding are disabled. Accidental taps are still blocked.</string>
+    <string name="music_fp_unsupported">Separate fingerprint layers are unavailable. The original style is preserved.</string>
     <string name="music_compact">Collapse to mini player</string>
     <string name="music_clock">Match clock to album art</string>
     <string name="music_clock_hint">Restores system colors when collapsed</string>

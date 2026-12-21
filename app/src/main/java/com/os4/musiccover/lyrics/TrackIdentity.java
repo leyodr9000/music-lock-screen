@@ -492,13 +492,18 @@ public final class TrackIdentity {
      * with no singer of its own says nothing against it.
      */
     boolean accepts(String name, String singer) {
+        return matches(name, singer, true);
+    }
+
+    // Reading a diagnostic report must never promote a candidate identity.
+    boolean matches(String name, String singer, boolean learn) {
         if (name == null || name.trim().isEmpty()) return false;
         boolean blank = singer == null || singer.trim().isEmpty();
         for (Reading r : readings) {
             if (!Names.same(name, r.song, r.exact)) continue;
             // Either side without a singer says nothing against it.
             if (!blank && !r.singer.isEmpty() && !Names.same(singer, r.singer, r.exact)) continue;
-            earn(r, A, "the player's own payload names it");
+            if (learn) earn(r, A, "the player's own payload names it");
             return true;
         }
         return blank && Names.same(name, album);

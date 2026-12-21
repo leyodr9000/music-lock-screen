@@ -29,12 +29,12 @@ final class RelockTrace {
     RelockTrace(long start) { this.start=start; }
 
     void log(long now,String event) {
-        if (history.size()>=24) history.removeFirst();
+        if (history.size()>=96) history.removeFirst();
         history.addLast("+"+(now-start)+"ms "+event);
     }
 
     void layout(long now,String detail) {
-        if (layouts.size()>=5) layouts.removeLast();
+        if (layouts.size()>=24) layouts.removeLast();
         layouts.addFirst("+"+(now-start)+"ms layout#"+cycle+" "+detail);
     }
 

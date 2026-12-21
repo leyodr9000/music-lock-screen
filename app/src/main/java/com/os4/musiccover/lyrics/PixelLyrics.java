@@ -22,6 +22,43 @@ public final class PixelLyrics {
     private MediaController current;
     private String track, payload;
     private int generation, sourceId;
+    private TrackIdentity lookupTrack;
+    private int lastState=-1;
+    private final BridgeRetry retry=new BridgeRetry();
+    private final Runnable checkOwner=this::checkOwner;
+
+    static void note(String event) {
+        PixelLyrics target=attached;
+        if (target!=null) target.main.post(() -> {
+            if (attached==target) target.trace.event(event);
+        });
+    }
+
+    private void checkOwner() {
+        if (current==null || attached!=this || !empty()) return;
+        try {
+            String pkg=current.getPackageName();
+            android.media.session.PlaybackState state=current.getPlaybackState();
+            if (retry.claim(android.os.SystemClock.elapsedRealtime(),
+                    state!=null && state.getState()==android.media.session.PlaybackState.STATE_PLAYING,
+                    LyriconSource.wrongPlayer(pkg))) {
+                trace.event("refresh-subscription "+diagnostics());
+                LyriconSource.refreshSubscription(pkg);
+            }
+        } catch (RuntimeException e) { trace.event("refresh-unavailable"); }
+    }
+
+    private void deferCheck() {
+        if (current!=null && empty() && !main.hasCallbacks(checkOwner)
+                && LyriconSource.wrongPlayer(current.getPackageName())) main.postDelayed(checkOwner,1800);
+    }
+    private final LyricTrace trace=new LyricTrace();
+    public void frame(String state) { trace.frame(state); }
+    public String history() { return trace.snapshot(); }
+    private void recordResult() {
+        try { trace.result(diagnostics()); }
+        catch (Throwable ignored) { trace.result("unavailable"); }
+    }
     public String diagnostics() {
         String player=current==null ? null : current.getPackageName();
         String src=usingLive() ? "live" : switch(sourceId) {
@@ -38,7 +75,9 @@ public final class PixelLyrics {
             case LyricSource.SRC_KUWO -> "Kuwo";
             default -> loading ? "waiting" : "none";
         };
-        return "lyrics="+src+" lines="+lines.size()+" online="+online+" bridge="+LyriconSource.status(player);
+        return "lyrics="+src+" lines="+lines.size()+" online="+online+" bridge="+LyriconSource.status(player,lookupTrack)
+                +" player="+LyricTrace.player(player)+" mediaId="+LyricTrace.idKind(lookupTrack==null ? null : lookupTrack.mediaId)
+                +" sessionPayload="+(payload!=null && !payload.isBlank())+" liveLine="+(live.index()>=0);
     }
     private List<LyricLine> lines = Collections.emptyList();
     private final LiveLyrics live=new LiveLyrics();
@@ -72,7 +111,7 @@ public final class PixelLyrics {
     }
 
     public void bind(MediaController c, MediaMetadata m, String name, boolean network, boolean translation,
-                     String liveLine, long position) {
+                     String liveLine, long position, int state) {
         try {
             String key = c == null ? null : name + "|" + m.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
             boolean changed = !Objects.equals(track,key) || c != null &&
@@ -90,10 +129,29 @@ public final class PixelLyrics {
                 translated = false;
                 sourceId=0;
                 payload = null;
+                lookupTrack = null;
             }
+            if (changed) {
+                main.removeCallbacks(checkOwner);
+                retry.resetTrack();
+                lastState=-1;
+                if (c==null) trace.unbind();
+                else {
+                    trace.begin(LyriconSource.publications());
+                    trace.event("bind player="+LyricTrace.player(c.getPackageName())+
+                            " id="+LyricTrace.idKind(m.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)));
+                }
+            }
+            boolean hadLive=live.index()>=0;
             if (changed) live.clear();
             live.update(c==null ? null : liveLine,position);
+            if (hadLive!=(live.index()>=0)) recordResult();
             if (c == null) return;
+            if (state!=lastState) {
+                lastState=state;
+                trace.event("playback="+state);
+                if (state==android.media.session.PlaybackState.STATE_PLAYING) deferCheck();
+            }
             String info = LyricSource.infoFor(c);
             if (changed || reload || !Objects.equals(info,payload)) {
                 payload = info;
@@ -107,6 +165,7 @@ public final class PixelLyrics {
         main.removeCallbacks(lookup);
         main.postDelayed(lookup,180);
         loading = true;
+        trace.scheduled();
     }
 
     private void load() {
@@ -115,6 +174,11 @@ public final class PixelLyrics {
         try {
             Settings.LYRIC_ONLINE.set(online);
             Settings.LYRIC_TRANS.set(translate);
+            try { lookupTrack=TrackIdentity.of(current); }
+            catch (Throwable ignored) { lookupTrack=null; }
+            recordResult();
+            long started=android.os.SystemClock.elapsedRealtime();
+            trace.event("lookup "+LyriconSource.status(current.getPackageName(),lookupTrack));
             LyricSource.load(current, (result,why,source) -> {
                 if (version != generation || attached != this) return;
                 if (!result.isEmpty() || lines.isEmpty()) {
@@ -122,17 +186,20 @@ public final class PixelLyrics {
                     sourceId=result.isEmpty() ? 0 : source;
                 }
                 loading = false;
+                recordResult();
                 int timed=0;
                 translated=false;
                 for (LyricLine line:lines) {
                     if (line.hasWords()) timed++;
                     if (line.translation!=null) translated=true;
                 }
-                Log.i(TAG,"lyrics source="+source+" lines="+lines.size()+" timed="+timed
-                        +" live="+usingLive()+" package="+current.getPackageName());
+                String summary=diagnostics()+" timed="+timed+" elapsed="+(android.os.SystemClock.elapsedRealtime()-started)+"ms";
+                trace.event("result "+summary);
+                Log.i(TAG,"lyrics source="+source+" "+summary);
+                deferCheck();
                 redraw.run();
             });
-        } catch (Throwable e) { loading = false; Log.w(TAG,"lyrics lookup",e); }
+        } catch (Throwable e) { loading = false; trace.result("lookup-error"); redraw.run(); Log.w(TAG,"lyrics lookup",e); }
     }
 
     public boolean loading() { return loading; }

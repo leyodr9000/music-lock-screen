@@ -1,6 +1,6 @@
 ![音乐锁屏 · Music Lock Screen](docs/images/banner.png)
 
-**音乐锁屏（Music Lock Screen）** 是基于 [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 修改的 LSPosed 模块。在 Android 17 锁屏上轻点专辑封面即可切换滚动歌词，保留系统播放器的控制按钮和手势。
+**音乐锁屏（Music Lock Screen）** 是基于 [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 修改的 LSPosed 模块。在锁屏上轻点专辑封面即可切换滚动歌词，保留系统播放器的控制按钮和手势。
 
 [下载 RC.13 测试版](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.0-pixel-rc.13) · [安装与更新](#安装与更新) · [歌词与提供器](#歌词与提供器) · [问题反馈](#反馈)
 
@@ -14,18 +14,19 @@
 
 ## 设备支持
 
-**PixelOS 17 和原生 Google Pixel 的 Android 17 共用同一个 APK。** 模块根据系统界面（SystemUI）自动选择适配方式，无需手动切换。
+**从 RC.29 起，同一个 APK 也可在原生 Pixel Android 16 上试用。** 模块根据系统界面（SystemUI）自动选择适配方式。上方 RC.13 下载仅适用于 Android 17。
 
 | 系统 | 适配情况 | 收起音乐后 |
 | --- | --- | --- |
+| 原生 Pixel Android 16（View） | RC.29 起实验性支持。已核对一份 API 36 的 SystemUI，尚待真机验证 | 尝试显示迷你播放胶囊 |
 | PixelOS 17（View） | 已在真机测试封面、歌词、时钟与快捷方式取色、通知动画 | 默认显示迷你播放胶囊，可在设置中关闭 |
 | 原生 Pixel Android 17（Scene） | 测试性支持。Pixel 10 Pro 已收到封面显示和再次亮屏恢复的真机反馈，其他机型及系统版本仍需验证 | 返回系统锁屏，保留原生播放卡 |
 
-原生 Pixel 的播放卡会根据可用空间和指纹位置调整布局。空间不足时保留原位。时钟取色和通知胶囊能否显示取决于系统布局。**迷你播放胶囊、两侧快捷方式取色和 RC.13 的迷你胶囊动画仅适用于 PixelOS。**
+Scene 布局的播放卡会根据可用空间和指纹位置调整布局。空间不足时保留原位。时钟取色和通知胶囊能否显示取决于系统布局。**迷你播放胶囊与两侧快捷方式取色仅在 View 布局启用。**
 
 ## 安装与更新
 
-需要 **Android 17（API 37）、Root 和支持 API 102 的 LSPosed**。当前构建沿用上游包名，若已安装原版，请先确认签名兼容性。
+需要上表中的系统版本、Root 和支持 API 102 的 LSPosed。当前构建沿用上游包名，若已安装原版，请先确认签名兼容性。
 
 1. 安装音乐锁屏，在 LSPosed 中启用模块，作用域仅勾选「系统界面」（`com.android.systemui`）。
 2. 打开音乐锁屏，确认首页显示「已开启」，点右上角「⋮ → 重启作用域」。更新 APK 后也需要重启一次系统界面。
@@ -35,7 +36,7 @@
 
 ## 迷你播放胶囊与通知
 
-在 PixelOS 上收起音乐后，点胶囊左侧的封面或歌名可重新展开，点右侧按钮播放或暂停。有通知时，**从胶囊内起滑**可在音乐和通知之间切换。
+在 View 布局收起音乐后，点胶囊左侧的封面或歌名可重新展开，点右侧按钮播放或暂停。有通知时，**从胶囊内起滑**可在音乐和通知之间切换。
 
 「查看通知」有两种模式，音乐页和迷你胶囊共用这个设置。
 
@@ -79,16 +80,16 @@
 
 ## 反馈
 
-首页标题下方会显示当前安装的版本号，反馈截图请保留这一行。出现问题后，在重启作用域前点首页右上角「⋮ → 诊断信息 → 复制诊断信息」。附上刚才的操作步骤即可。报告保留最近 40 条状态变化，不包含曲名、歌词内容或文件路径。排查歌词来源时查看 `lyrics` 和 `bridge`，排查封面清晰度时查看 `cover` 和分辨率。
+首页标题下方会显示当前安装的版本号，反馈截图请保留这一行。出现问题后，在重启作用域前点首页右上角「⋮ → 诊断信息 → 复制诊断信息」。附上刚才的操作步骤即可。RC.29 保留最近 256 条状态变化，不包含曲名、歌词内容或文件路径。排查歌词来源时查看 `lyrics` 和 `bridge`，排查封面清晰度时查看 `cover` 和分辨率。
 
-原生 Pixel 若在解锁后再锁屏时丢失封面，请保持音乐播放，再次亮屏后停留在锁屏 5 秒。解锁后立即复制报告。模块会在本机分析最近一次亮屏，并保留最近一次稳定锁屏的结论、最多 24 条窗口和亮灭屏记录及最近 5 条布局记录。重启系统界面会清空记录。
+原生 Pixel 若在解锁后再锁屏时丢失封面，请保持音乐播放，再次亮屏后停留在锁屏 5 秒。解锁后立即复制报告。Android 16 请保留报告开头的 `View / API 36` 和 `native-card/` 记录。Scene 布局还会分析最近一次亮屏，最多保留 96 条窗口和亮灭屏记录及最近 24 条布局记录。重启系统界面会清空记录。
 
 ## 构建
 
 使用 JDK 21、Android SDK 37.2。
 
 ```bash
-./gradlew :app:assembleDebug -PmcVersionName=0.2.0-pixel-rc.13 -PmcVersionCode=15 -PpixelSourceUrl=https://github.com/leyodr9000/music-lock-screen
+./gradlew :app:assembleDebug -PmcVersionName=0.2.0-pixel-rc.29 -PmcVersionCode=31 -PpixelSourceUrl=https://github.com/leyodr9000/music-lock-screen
 ```
 
 Windows 使用 `gradlew.bat`。APK 位于 `app/build/outputs/apk/debug/`。更多适配与发布说明见 [MD3E.md](MD3E.md)。

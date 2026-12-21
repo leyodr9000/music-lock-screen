@@ -15,6 +15,20 @@ public class TrackChangeTest {
         assertTrue(change.hold(9100));
     }
 
+    @Test public void placeholderRequiresABoundTitleAndYieldsToAnyRealCover() {
+        assertTrue(TrackChange.useTile(true,true,false));
+        assertFalse(TrackChange.useTile(true,true,true));
+        assertFalse(TrackChange.useTile(false,true,false));
+        assertFalse(TrackChange.useTile(true,false,false));
+    }
+
+    @Test public void artlessTrackChangesNeverHoldThePreviousTrack() {
+        assertFalse(TrackChange.waitForArt(false,true,false));
+        assertFalse(TrackChange.waitForArt(true,false,false));
+        assertFalse(TrackChange.waitForArt(true,false,true));
+        assertTrue(TrackChange.waitForArt(true,true,false));
+    }
+
     @Test public void latestTapWinsOnce() {
         change.tap(1,100);
         change.tap(-1,230);

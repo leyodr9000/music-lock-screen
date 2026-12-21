@@ -6,6 +6,16 @@ final class TrackChange {
     private long deadline, directionUntil;
     private int direction;
 
+    // Missing artwork isn't a missing track. Only hold real art during a
+    // transient metadata gap for the same song, never on a newly bound title.
+    static boolean waitForArt(boolean sameTrack,boolean hadRealArt,boolean gotArt) {
+        return sameTrack && hadRealArt && !gotArt;
+    }
+
+    static boolean useTile(boolean bound,boolean titled,boolean gotArt) {
+        return bound && titled && !gotArt;
+    }
+
     void tap(int value,long now) {
         direction=value;
         directionUntil=now+WAIT_MS;

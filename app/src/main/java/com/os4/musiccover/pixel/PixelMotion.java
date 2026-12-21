@@ -2,23 +2,21 @@ package com.os4.musiccover.pixel;
 
 import android.animation.ValueAnimator;
 import android.os.SystemClock;
+import android.graphics.Matrix;
 import android.view.*;
-import android.view.animation.PathInterpolator;
 import android.widget.TextView;
 
 /** One clock for the card, artwork, switch and dock. Native scroll remains in charge of x. */
 final class PixelMotion {
-    static final int ART_MS=390;
+    static float artBlend(long elapsed) {
+        return MotionSpring.blend(elapsed,ValueAnimator.getDurationScale());
+    }
     private final PixelHost host;
     private final int[] pos=new int[2];
-    private final ValueAnimator toggle=new ValueAnimator();
-    private final ValueAnimator returnToLock=new ValueAnimator();
-    private float downY, downX;
+    private final SpringDriver toggle,returnToLock,fade;
+    private float downY, downX, downExit;
     float exit;
     private boolean lifting;
-    private final ValueAnimator fade=new ValueAnimator();
-    private static final PathInterpolator IN=new PathInterpolator(.24f,.02f,.18f,1f);
-    private static final PathInterpolator OUT=new PathInterpolator(.28f,0,.21f,1f);
     float open=1, sensor=1, offset;
     private float startX,startY;
     private boolean tracking,dragging;
@@ -27,26 +25,58 @@ final class PixelMotion {
     private View candidate;
     private final PageSettle settle=new PageSettle();
     View centeredPage;
-    private final int nextId,prevId;
+    private final int nextId,prevId,playId;
+    private final Matrix bounceMatrix=new Matrix();
+    private View accent;
+    private final SpringDriver pulse=new SpringDriver(this::applyPulse);
+
+    private void applyPulse(float phase) {
+        View button=accent;
+        if (button==null) return;
+        Matrix current=button.getAnimationMatrix();
+        if (current!=null && !current.isIdentity() && !current.equals(bounceMatrix)) {
+            accent=null;
+            return;
+        }
+        if (!pulse.running() || !button.isAttachedToWindow()) {
+            if (bounceMatrix.equals(current)) button.setAnimationMatrix(null);
+            accent=null;
+            return;
+        }
+        bounceMatrix.setScale(1-.17f*phase,1-.24f*phase,button.getWidth()/2f,button.getHeight()/2f);
+        button.setAnimationMatrix(bounceMatrix);
+    }
+
+    private void clearPulse() {
+        pulse.cancel();
+        applyPulse(0);
+    }
+
+    private void bounce(int id) {
+        clearPulse();
+        View button=centeredPage.findViewById(id);
+        if (button==null || button.getAnimationMatrix()!=null) return;
+        accent=button;
+        pulse.move(0,0,MotionSpring.POP,false,0,30);
+    }
     private int tapped;
 
     PixelMotion(PixelHost owner) {
         host=owner;
-        returnToLock.setInterpolator(OUT);
-        returnToLock.addUpdateListener(a -> {
-            exit=(float)a.getAnimatedValue();
+        returnToLock=new SpringDriver(v -> {
+            exit=v;
             host.updateLyrics();
         });
         nextId=host.id("actionNext");
         prevId=host.id("actionPrev");
-        toggle.addUpdateListener(a -> {
-            open=(float)a.getAnimatedValue();
+        playId=host.id("actionPlayPause");
+        toggle=new SpringDriver(v -> {
+            open=v;
             host.coverSwitch.invalidate();
             host.updateLyrics();
         });
-        fade.setInterpolator(IN);
-        fade.addUpdateListener(a -> {
-            sensor=(float)a.getAnimatedValue();
+        fade=new SpringDriver(v -> {
+            sensor=v;
             host.root.invalidate();
         });
     }
@@ -55,25 +85,27 @@ final class PixelMotion {
     }
     void expand(boolean show) {
         if (host.compactEnabled && !show) host.dock.foldForMini();
+        host.backdrop.touch(false);
         host.wallpaper=!show;
         host.fingerDown=false;
-        if (show) host.wordsPage=false;
-        toggle.cancel();
-        float goal=show?1:0;
-        toggle.setFloatValues(open,goal);
-        toggle.setDuration((long)((show?520:440)*Math.sqrt(Math.abs(goal-open))));
-        toggle.setInterpolator(show?IN:OUT);
-        toggle.start();
+        if (show) {
+            host.wordsPage=false;
+            if (open==0) host.backdrop.resetPage();
+        }
+        host.backdrop.present(show && !host.dock.rowsOpen());
+        toggle.to(open,show?1:0,MotionSpring.SLOW);
     }
     void reset() {
+        clearPulse();
         tracking=dragging=sliding=lifting=false;
         returnToLock.cancel();
         exit=0;
         settle.reset();
         candidate=centeredPage=null; centeredAt=0; offset=0; tapped=0;
-        if (toggle.isStarted()) toggle.cancel();
-        if (fade.isStarted()) fade.cancel();
+        toggle.cancel();
+        fade.cancel();
         sensor=1;open=host.wallpaper?0:1;
+        host.backdrop.resetPage();
     }
     private boolean hits(int id,MotionEvent e) {
         if (id==0 || centeredPage==null) return false;
@@ -86,23 +118,22 @@ final class PixelMotion {
         int action=e.getActionMasked();
         if (host.entry.scene==null && !host.wallpaper) {
             if (action==MotionEvent.ACTION_DOWN) {
+                downExit=exit;
                 returnToLock.cancel();
                 downY=e.getY(); downX=e.getX();
                 lifting=downY>host.stageTop && downY<host.root.getHeight()-80*host.backdrop.dp;
             } else if (lifting && action==MotionEvent.ACTION_MOVE && e.getPointerCount()==1) {
                 float distance=downY-e.getY();
-                if (distance>Math.abs(e.getX()-downX)) {
-                    exit=range(distance,12*host.backdrop.dp,host.root.getHeight()*.18f);
+                if (Math.abs(distance)>Math.abs(e.getX()-downX)) {
+                    float drag=range(Math.abs(distance),12*host.backdrop.dp,host.root.getHeight()*.18f);
+                    exit=distance>0 ? downExit+(1-downExit)*drag : downExit*(1-drag);
                     host.updateLyrics();
                 }
             }
             if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1) {
                 lifting=false;
                 if (exit>0) {
-                    returnToLock.setStartDelay(exit>.6f ? 100 : 0);
-                    returnToLock.setFloatValues(exit,0);
-                    returnToLock.setDuration(225);
-                    returnToLock.start();
+                    returnToLock.move(exit,0,MotionSpring.FADE,true,exit>.6f?100:0,0);
                 }
             }
         }
@@ -113,12 +144,14 @@ final class PixelMotion {
             tapped=0;
             if (tracking) {
                 startX=e.getX();startY=e.getY();
-                tapped=hits(nextId,e)?1:hits(prevId,e)?-1:0;
+                tapped=hits(nextId,e)?nextId:hits(prevId,e)?prevId:hits(playId,e)?playId:0;
             }
         } else if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1) {
             if (tracking && !dragging && tapped!=0 && action==MotionEvent.ACTION_UP
-                    && hits(tapped>0?nextId:prevId,e))
-                host.track.tap(tapped,SystemClock.uptimeMillis());
+                    && hits(tapped,e)) {
+                if (tapped!=playId) host.track.tap(tapped==nextId?1:-1,SystemClock.uptimeMillis());
+                if (!host.wallpaper && e.getEventTime()-e.getDownTime()<450) bounce(tapped);
+            }
             if (dragging) host.root.postInvalidateOnAnimation();
             tracking=dragging=false;
         } else if (tracking && action==MotionEvent.ACTION_MOVE) {
@@ -129,10 +162,8 @@ final class PixelMotion {
     private void slide(boolean active) {
         if (sliding==active) return;
         sliding=active;
-        fade.cancel();
-        fade.setFloatValues(sensor,active?0f:1f);
-        fade.setDuration(active?125:215);
-        fade.start();
+        if (active) clearPulse();
+        fade.to(sensor,active?0:1,active?MotionSpring.EFFECT:MotionSpring.FADE);
     }
 
     // A partially clipped label is not a session change. Track the nearest *page*,
