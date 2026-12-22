@@ -1,6 +1,7 @@
 package com.os4.musiccover.pixel;
 
 import android.graphics.*;
+import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
@@ -46,12 +47,55 @@ final class PixelDock {
     private final IdentityHashMap<View,Float> faded=new IdentityHashMap<>();
     private final IdentityHashMap<View,Matrix> lifted=new IdentityHashMap<>();
     private View indication, leftShortcut, rightShortcut;
+    private final IdentityHashMap<View,Float> bottomLabels=new IdentityHashMap<>();
+    private int indicationId,primaryId,bottomId,indicationHits;
+    private long nextLabelScan;
     private int leftId,rightId,artId;
     private final ArrayList<View> maskedArt=new ArrayList<>(), carouselArt=new ArrayList<>();
     private View shelfBackground,shelfIcons;
     private int shelfColor,shelfInk;
     private int cardTint;
     private boolean hasNotifications;
+    private long footerRetryAt;
+    private boolean footerRetryScheduled;
+    // Also check Compose shortcuts, which have no start_button/end_button View.
+    int freeFooterInset() {
+        SceneColors colors=host.entry.colors;
+        WindowInsets wi=host.root.getRootWindowInsets();
+        long now=android.os.SystemClock.uptimeMillis();
+        boolean shortcutsUnknown=host.entry.scene!=null
+                ? colors==null || !colors.buttons.installed || colors.buttons.hits>0
+                : leftId==0 || rightId==0;
+        if (wi==null || shortcutsUnknown
+                || hasNotifications || button.getVisibility()==View.VISIBLE || expanded || reveal>0
+                || shortcutCenter(leftShortcut)>=0 || shortcutCenter(rightShortcut)>=0) {
+            footerRetryAt=now+350;
+            footerRetryScheduled=false;
+            return -1;
+        }
+        // Do not swap sides of the sensor between removal and insertion of a row.
+        if (now<footerRetryAt) {
+            if (!footerRetryScheduled) host.root.postInvalidateDelayed(footerRetryAt-now);
+            footerRetryScheduled=true;
+            return -1;
+        }
+        return wi.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()
+                | WindowInsets.Type.mandatorySystemGestures()).bottom;
+    }
+    private int probeRows=-1,probeTop=-1,probeOpacity=-1;
+    int probeBits() {
+        return (expanded?1:0) | (hasNotifications?2:0) | (shelfBackground!=null?4:0)
+                | (tintedLeft!=null?8:0) | (tintedRight!=null?16:0) | (palette.clockTinted()?32:0)
+                | (palette.fingerprintTinted()?64:0) | (maskedArt.isEmpty()?0:128)
+                | (folded.isEmpty()?0:256) | (LockProbe.opacity(button)>0?512:0)
+                | (Math.min(255,probeRows+1)<<10) | (shelfTarget!=null?1<<18:0)
+                | (clipped!=null?1<<19:0) | (liftedStack!=null?1<<20:0);
+    }
+    String probe() {
+        return "rows="+probeRows+" firstY="+probeTop+" opacity="+probeOpacity+" pillAlpha="+LockProbe.opacity(button)
+                +" reveal="+Math.round(100*reveal)+" cutout="+(clipped==null?0:radius)
+                +" "+alignment()+rowStatus();
+    }
     private final HalfScreenRows halfRows=new HalfScreenRows();
 
     boolean observesRow(MotionEvent event) {
@@ -94,8 +138,36 @@ final class PixelDock {
         return null;
     }
 
-    float centerY(int height,float fallback) {
-        if (host.entry.scene!=null) return fallback;
+    private final DockGeometry.PillSlot slot=new DockGeometry.PillSlot();
+    com.os4.musiccover.PlayerPlacement pillRange() { return slot.range; }
+
+    // Reserve the *unshifted* media row. Reading its animated bottom here
+    // would feed the previous pill position back into its own drag range.
+    private int minimumPillTop(int height,float dp) {
+        int base,card,upper;
+        if (host.entry.scene!=null) {
+            base=host.sceneBounds.top;
+            card=host.sceneBounds.height();
+            upper=Math.max(base,Math.round(.22f*height));
+        } else {
+            View view=host.nativeCard;
+            if (view==null || !view.isAttachedToWindow()) return 0;
+            view.getLocationInWindow(loc);
+            base=loc[1]-rootPos[1];
+            if (host.movedCard!=null && host.movedCard==host.mediaContainer
+                    && host.movedCard.getTop()==host.appliedY)
+                base-=host.appliedY-host.originalY;
+            card=view.getHeight();
+            upper=(int)(height*.201f);
+            if (host.date!=null && host.date.isShown()) {
+                host.date.getLocationInWindow(loc);
+                upper=Math.max(upper,loc[1]-rootPos[1]+host.date.getHeight()+(int)(9*dp));
+            }
+        }
+        return Math.max(base,upper+Math.round(76*dp))+card+(int)Math.ceil(10*dp);
+    }
+    private void measureSlot(int height) {
+        float dp=host.backdrop.dp;
         long now=android.os.SystemClock.uptimeMillis();
         host.root.getLocationInWindow(rootPos);
         if (now>=nextShortcutCheck && (shortcutCenter(leftShortcut)<0 || shortcutCenter(rightShortcut)<0)) {
@@ -103,15 +175,38 @@ final class PixelDock {
             leftShortcut=refreshShortcut(leftShortcut,leftId);
             rightShortcut=refreshShortcut(rightShortcut,rightId);
         }
-        return shortcutRow.resolve(host.root.getWidth(),height,shortcutCenter(leftShortcut),
-                shortcutCenter(rightShortcut),fallback,now);
+        int width=host.root.getWidth();
+        float preferred=shortcutRow.resolve(width,height,shortcutCenter(leftShortcut),
+                shortcutCenter(rightShortcut),height-59*dp,now);
+        WindowInsets wi=host.root.getRootWindowInsets();
+        int navigation=wi==null ? 0 : wi.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()
+                | WindowInsets.Type.tappableElement()).bottom;
+        int gestures=wi==null ? 0 : wi.getInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures()).bottom;
+        int inset=slot.bottomInset(height,dp,navigation,gestures);
+        int minTop=minimumPillTop(height,dp);
+        // Use the device-entry holder even when its drawable is masked or
+        // switched to a padlock. The system still owns this touch target.
+        View fp=host.fingerprint;
+        if (fp!=null && fp.isAttachedToWindow() && fp.isShown() && fp.getHeight()>0 && fp.getWidth()>0) {
+            fp.getLocationInWindow(loc);
+            int x=loc[0]-rootPos[0], y=loc[1]-rootPos[1];
+            slot.measure(width,height,dp,preferred,inset,x,y,x+fp.getWidth(),y+fp.getHeight(),minTop,host.pillGap);
+        } else slot.measure(width,height,dp,preferred,inset,0,0,0,0,minTop,host.pillGap);
     }
-    // Read after centerY has refreshed both shortcut references. Exclude
+
+    boolean acceptsPillDown(float rootY) { return slot.acceptsDown(rootY); }
+
+    float miniY(int height) {
+        // Also called while the notification stack is being rebound.
+        measureSlot(host.root.getHeight());
+        return slot.y(height,0);
+    }
+    // Read after measureSlot has refreshed both shortcut references. Exclude
     // the root itself: it already composites the pill and these siblings.
     float shortcutAlpha() {
-        return Math.max(shortcutAlpha(leftShortcut),shortcutAlpha(rightShortcut));
+        return Math.max(layerAlpha(leftShortcut),layerAlpha(rightShortcut));
     }
-    private float shortcutAlpha(View view) {
+    float layerAlpha(View view) {
         if (view==null || !view.isAttachedToWindow() || view.getHeight()<=0) return -1;
         float alpha=1;
         while (view!=host.root) {
@@ -127,6 +222,24 @@ final class PixelDock {
     private int shortcutColor;
     private float shortcutWeight;
     private RenderEffect shortcutEffect;
+
+    static ColorMatrixColorFilter shortcutFilter(int color,float weight) {
+        float r=Color.red(color)*weight/230f,g=Color.green(color)*weight/230f,b=Color.blue(color)*weight/230f;
+        float original=1-weight;
+        return new ColorMatrixColorFilter(new float[]{
+                original+.213f*r,.715f*r,.072f*r,0,0,
+                .213f*g,original+.715f*g,.072f*g,0,0,
+                .213f*b,.715f*b,original+.072f*b,0,0,
+                0,0,0,1,0});
+    }
+
+    void sceneColors(boolean tint,boolean cover) {
+        SceneColors colors=host.entry.colors;
+        if (colors==null) return;
+        int alpha=cover ? ShadeMotion.artMaskAlpha(host.dockProgress(),host.backdrop.lyricAmount(),host.pull,reveal) : 0;
+        colors.update(palette.surface,alpha,palette.badge,
+                tint ? Math.round(255*PixelMotion.range(host.motion.open,.06f,.90f)) : 0);
+    }
 
     // Use the shortcut's own light/dark mask, including its pressed and active
     // states. Never replace the icons, background drawables or click handlers.
@@ -148,15 +261,7 @@ final class PixelDock {
             shortcutColor=color;
             shortcutEffect=null;
             if (show) {
-                float r=Color.red(color)/230f,g=Color.green(color)/230f,b=Color.blue(color)/230f;
-                float original=1-weight;
-                r*=weight;g*=weight;b*=weight;
-                ColorMatrix matrix=new ColorMatrix(new float[]{
-                    original+.213f*r,.715f*r,.072f*r,0,0,
-                    .213f*g,original+.715f*g,.072f*g,0,0,
-                    .213f*b,.715f*b,original+.072f*b,0,0,
-                    0,0,0,1,0});
-                shortcutEffect=RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(matrix));
+                shortcutEffect=RenderEffect.createColorFilterEffect(shortcutFilter(color,weight));
             }
         }
         if (left!=null) left.setRenderEffect(shortcutEffect);
@@ -230,7 +335,7 @@ final class PixelDock {
         motion=new SpringDriver(value -> {
             reveal=value;
             button.invalidate();
-            if (host.mini!=null && host.compact()) host.mini.invalidate();
+            if (host.compact()) host.mini.invalidate();
             host.root.invalidate();
         });
         button.setOnClickListener(v -> {
@@ -246,6 +351,9 @@ final class PixelDock {
     }
     void start() {
         artId=host.id("album_art");
+        indicationId=host.id("keyguard_indication_area");
+        primaryId=host.id("keyguard_indication_text");
+        bottomId=host.id("keyguard_indication_text_bottom");
         leftId=host.id("start_button"); rightId=host.id("end_button");
         stackId=host.id("notification_stack_scroller");
         artistId=host.id("header_artist");
@@ -254,8 +362,62 @@ final class PixelDock {
                 Gravity.TOP|Gravity.LEFT));
     }
 
+    // Scene wraps the indication and the sensor in separate AndroidView holders.
+    // Match only the keyguard area (or its own text children on split layouts).
+    // Do not read the owner's message or move the surrounding Compose layout.
+    private void collectLabels(View view) {
+        int id=view.getId();
+        if (view.getClass().getName().endsWith(".KeyguardIndicationArea")
+                || id>0 && (id==indicationId || view instanceof TextView && (id==primaryId || id==bottomId))) {
+            if (!bottomLabels.containsKey(view)) {
+                bottomLabels.put(view,view.getTransitionAlpha());
+                indicationHits++;
+            }
+            return;
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i=0;i<group.getChildCount();i++) collectLabels(group.getChildAt(i));
+        }
+    }
+
+    void bottomText(boolean hide) {
+        // The classic layout already handles its direct sibling, including its
+        // offset animation. Only search other holders when it has no such view.
+        if (host.entry.scene==null && indication!=null && indication.getHeight()>0) hide=false;
+        if (!hide) {
+            if (bottomLabels.isEmpty()) { nextLabelScan=0; return; }
+            for (Map.Entry<View,Float> label:bottomLabels.entrySet())
+                if (label.getKey().getTransitionAlpha()==0f) label.getKey().setTransitionAlpha(label.getValue());
+            bottomLabels.clear();
+            nextLabelScan=0;
+            return;
+        }
+        long now=android.os.SystemClock.uptimeMillis();
+        for (Iterator<Map.Entry<View,Float>> it=bottomLabels.entrySet().iterator();it.hasNext();) {
+            Map.Entry<View,Float> item=it.next();
+            View view=item.getKey();
+            if (!view.isAttachedToWindow()) {
+                if (view.getTransitionAlpha()==0f) view.setTransitionAlpha(item.getValue());
+                it.remove();
+                nextLabelScan=0;
+            }
+        }
+        if (now>=nextLabelScan) {
+            collectLabels(host.root);
+            nextLabelScan=now+(bottomLabels.isEmpty()?100:700);
+        }
+        for (Map.Entry<View,Float> item:bottomLabels.entrySet()) {
+            View view=item.getKey();
+            if (view.getTransitionAlpha()!=0f) {
+                item.setValue(view.getTransitionAlpha());
+                view.setTransitionAlpha(0f);
+            }
+        }
+    }
+
     // Use the visible keyguard indication, not the other, zero-size legacy view with the same id.
     private void maskIndication() {
+        if (host.entry.scene!=null) return;
         if (indication==null || !indication.isAttachedToWindow()) {
             unmask();
             View icon=host.fingerprint;
@@ -263,7 +425,11 @@ final class PixelDock {
                 ViewGroup group=(ViewGroup)icon.getParent();
                 for(int i=0;i<group.getChildCount();i++){
                     View v=group.getChildAt(i);
-                    if(v.getClass().getName().endsWith(".KeyguardIndicationArea")) { indication=v;break; }
+                    if(v.getClass().getName().endsWith(".KeyguardIndicationArea") && v.getHeight()>0) {
+                        if (!bottomLabels.isEmpty()) bottomText(false);
+                        indication=v;
+                        break;
+                    }
                 }
             }
         }
@@ -285,16 +451,13 @@ final class PixelDock {
         }
     }
 
-    private void placeButton(int height,int playerBottom) {
+    private void placeButton(int height) {
         maskIndication();
-        float center=centerY(height,(playerBottom+height)*.5f);
-        // Keep the touch box above the bottom gesture inset, even on a single-line indication.
-        WindowInsets wi=host.root.getRootWindowInsets();
-        int inset=wi==null?0:wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
+        measureSlot(height);
         button.setX((host.root.getWidth()-button.getWidth())*.5f);
         float lift=(host.compact()?0:1-PixelMotion.range(host.motion.open,.54f,1))*button.getHeight()*.2f
                 +PixelMotion.range(host.pull,0,.15f)*button.getHeight()*.24f;
-        button.setY(Math.min(center-button.getHeight()*.5f+lift,height-inset-button.getHeight()));
+        button.setY(slot.y(button.getHeight(),lift));
     }
     private boolean lastCutout,lastFingerprintTint;
     void rememberSensor() {
@@ -306,9 +469,12 @@ final class PixelDock {
         return "shortcuts="+shortcutCenter(leftShortcut)+","+shortcutCenter(rightShortcut)
                 +" shortcutTint="+(tintedLeft!=null)+","+(tintedRight!=null)
                 +" stackLift="+(liftedStack==null?0:stackBase-stackTop)
+                +" bottomLabels="+bottomLabels.size()+" labelHits="+indicationHits
                 +" maskedCards="+maskedArt.size()+" shelfTint="+(shelfBackground!=null)
                 +" lastCutout="+lastCutout+" lastFpTint="+lastFingerprintTint
-                +" pillCenter="+Math.round(button.getY()+button.getHeight()*.5f)+halfRows.diagnostics();
+                +" pillCenter="+Math.round(button.getY()+button.getHeight()*.5f)
+                +" pillAutoTop="+slot.range.automatic+" pillTouchBottom="+slot.touchBottom
+                +" pillAboveEntry="+slot.above+" pillLimit="+slot.cardLimit+halfRows.diagnostics();
     }
     private void unmask() {
         if (indicationHidden && indication!=null && indication.getLeft()>=host.root.getWidth())
@@ -364,7 +530,7 @@ final class PixelDock {
     }
 
     int layoutLimit(int height,float dp) {
-        boolean mini=host.compact() && host.mini!=null;
+        boolean mini=host.compact();
         if (!mini && host.motion.open>=.34f) resetMiniRows();
         boolean half=!mini && host.entry.scene==null && expanded && host.pull==0;
         if (!half) halfRows.reset();
@@ -376,6 +542,7 @@ final class PixelDock {
             resetFade();
             unfold();
         }
+        probeRows=probeTop=probeOpacity=-1;
         Object container=host.entry.scene!=null ? host.root.findViewById(stackId) : host.mediaContainer.getParent();
         if (!(container instanceof ViewGroup stack) || host.entry.scene!=null && !stack.isShown()) {
             halfRows.reset();
@@ -384,7 +551,7 @@ final class PixelDock {
             return 0;
         }
         if (half) halfRows.release(stack);
-        int limit=height-Math.round(117*dp);
+        int limit=height-Math.round((host.entry.scene==null ? 117 : 104)*dp);
         int count=0;
         boolean shelf=false;
         View shelfView=null;
@@ -397,7 +564,7 @@ final class PixelDock {
         opacity=Math.max(opacity,1-PixelMotion.range(host.dockProgress(),0,.18f));
         opacity=Math.max(opacity,PixelMotion.range(host.pull,.33f,ShadeMotion.HANDOFF));
         if (opacity>0 && !folded.isEmpty()) unfold();
-        boolean shield=host.entry.scene==null && opacity==0;
+        boolean shield=opacity==0;
         // Removed rows can be recycled or reparented into a group. Never carry
         // the lock-screen mask or the previous row offset into that new parent.
         if (shield) releaseMovedRows(stack);
@@ -429,12 +596,22 @@ final class PixelDock {
             }
         }
         int distance=0;
-        if (host.compactEnabled && stackId!=0 && stack.getId()==stackId && host.motion.open<.28f) {
+        if (host.entry.scene==null && host.compactEnabled && stackId!=0 && stack.getId()==stackId && host.motion.open<.28f) {
             View media=host.mediaContainer;
             int base=host.movedCard==media && media.getTop()==host.appliedY ? host.originalY : media.getTop();
             distance=ShadeMotion.compactLift(base+media.getTranslationY(),media.getHeight(),
                     firstTop,dp,host.motion.open,host.pull);
         }
+        if (host.entry.scene!=null && host.compactEnabled && host.motion.open<.28f
+                && Float.isFinite(firstTop) && stack.getId()==stackId) {
+            stack.getLocationInWindow(loc);
+            int prior=stack==liftedStack && stack.getTop()==stackTop ? stackBase-stackTop : 0;
+            distance=SceneLayout.lift(host.sceneBounds.top,host.sceneBounds.height(),
+                    loc[1]+prior+Math.round(firstTop),dp,host.motion.open,host.pull);
+        }
+        probeRows=count;
+        probeTop=Float.isFinite(firstTop)?Math.round(firstTop):-1;
+        probeOpacity=Math.round(opacity*100);
         positionStack(stack,distance);
         if (!shield && (opacity>=1 || opacity<=0) && !faded.isEmpty()) resetFade();
         if (half) halfRows.updateCorners(android.os.SystemClock.uptimeMillis(),opacity>=1);
@@ -442,7 +619,8 @@ final class PixelDock {
         boolean has=count>0 || shelf;
         if (half && halfRows.waitForRow(has,android.os.SystemClock.uptimeMillis())) {
             host.root.postInvalidateOnAnimation();
-            return limit;
+            placeButton(height);
+            return Math.min(limit,slot.cardLimit);
         }
         hasNotifications=has;
         if (!has) {
@@ -451,19 +629,29 @@ final class PixelDock {
                 restore();
                 if (shield) maskStack(stack);
             }
-            placeButton(height,limit);
+            placeButton(height);
             return limit;
         }
-        placeButton(height,limit);
-        float t=PixelMotion.range(host.motion.open,.54f,1)*(1-PixelMotion.range(host.pull,0,.15f))*(1-host.motion.exit);
-        button.setAlpha(t);
+        placeButton(height);
+        float t=PixelMotion.range(host.motion.open,host.entry.scene!=null?.61f:.54f,1)*(1-PixelMotion.range(host.pull,0,.15f))*(1-host.motion.exit);
+        button.setAlpha(t*host.albumSwipe.alpha);
         button.setScaleX(.84f+.16f*t);
         button.setScaleY(.84f+.16f*t);
         button.setVisibility(t>.01f?View.VISIBLE:View.INVISIBLE);
         button.state(expanded,shelf?0:count);
-        return limit;
+        return Math.min(limit,slot.cardLimit);
     }
     void languageChanged() { button.updateLabel(); }
+    String rowStatus() {
+        int y=-1;
+        if (shelfTarget!=null) {
+            shelfTarget.getLocationInWindow(loc);
+            y=loc[1];
+        }
+        return " rowsVisible="+(host.compact()?miniRowsOpen():expanded)+" hasRows="+hasNotifications
+                +" shelfY="+y+" stackLift="+(liftedStack==null?0:stackBase-stackTop)
+                +" folded="+folded.size()+" masked="+faded.size()+" shelfTint="+(shelfBackground!=null);
+    }
     boolean hasRows() { return hasNotifications; }
     void toggleNotifications() {
         if (hasNotifications && host.visible && !host.closed) button.performClick();
@@ -477,9 +665,9 @@ final class PixelDock {
         miniMotion.cancel();
         miniHidden=false;
         miniRows=1;
-        if (host.mini!=null) host.mini.invalidate();
+        host.mini.invalidate();
     }
-    boolean movingRows() { return motion.running() || springRows.running(); }
+    boolean movingRows() { return motion.running() || springRows.running() || miniMotion.running(); }
     String pillBounds() {
         if (!button.isShown()) return "hidden";
         Rect area=new Rect();
@@ -618,19 +806,30 @@ final class PixelDock {
             cutX=x;cutY=y;radius=r;
             card.invalidateOutline();
         }
+        int mode=host.guard.labelMode();
+        if (mode==2) {
+            restoreLabels();
+            return;
+        }
         TextView label=host.title;
         if (host.motion.sliding || label==null || !(label.getParent() instanceof ViewGroup)) return;
-        inset(label);
+        inset(label,mode);
         View artist=((ViewGroup)label.getParent()).findViewById(artistId);
-        if (artist instanceof TextView) inset((TextView)artist);
+        if (artist instanceof TextView) inset((TextView)artist,mode);
     }
-    private void inset(TextView v) {
+    private void inset(TextView v,int mode) {
         if (v.getWidth()==0 || v.getHeight()==0) return;
         v.getLocationOnScreen(loc);
         Integer savedRight=insets.get(v);
         int original=savedRight==null ? v.getPaddingRight() : savedRight;
-        int right=SensorZone.labelPadding(original,loc[0],loc[1],v.getWidth(),v.getHeight(),
-                sensor.left,sensor.top,sensor.bottom,host.backdrop.dp);
+        int top=loc[1],bottom=top+v.getHeight();
+        if (mode==1 && v.getLineCount()==1 && v.getBaseline()>=0) {
+            int baseline=top+v.getBaseline();
+            top=Math.max(top,baseline+(int)Math.floor(v.getPaint().ascent()));
+            bottom=Math.min(bottom,baseline+(int)Math.ceil(v.getPaint().descent()));
+        }
+        int right=SensorZone.labelPadding(original,loc[0],top,v.getWidth(),bottom-top,
+                sensor.left,sensor.top,sensor.bottom,host.backdrop.dp,mode);
         if (right==original) insets.remove(v);
         else if (savedRight==null) insets.put(v,original);
         if (right!=v.getPaddingRight())
@@ -642,6 +841,10 @@ final class PixelDock {
             clipped.setClipToOutline(wasClipped);
         }
         clipped=null;
+        restoreLabels();
+    }
+    private void restoreLabels() {
+        if (insets.isEmpty()) return;
         for (Map.Entry<View,Integer> entry:insets.entrySet()) {
             View v=entry.getKey();
             v.setPadding(v.getPaddingLeft(),v.getPaddingTop(),entry.getValue(),v.getPaddingBottom());
@@ -691,6 +894,39 @@ final class PixelDock {
     private TextView cleanedLabel;
     private CharSequence originalArtist;
     private String appliedArtist;
+
+    private TextView scrollingTitle;
+    private TextUtils.TruncateAt oldEllipsize;
+    private int oldRepeat;
+    private boolean oldSelected,oldHorizontal;
+
+    // The shade shares this TextView. Return its original configuration on
+    // every page change and before handing the carousel back to SystemUI.
+    void bindMarquee(TextView view) {
+        if (view!=null && (!view.isShown() || !view.isAttachedToWindow())) view=null;
+        if (scrollingTitle==view) return;
+        if (scrollingTitle!=null) {
+            TextView old=scrollingTitle;
+            scrollingTitle=null;
+            old.setSelected(oldSelected);
+            old.setMarqueeRepeatLimit(oldRepeat);
+            if (old.getEllipsize()==TextUtils.TruncateAt.MARQUEE) old.setEllipsize(oldEllipsize);
+            if (!oldHorizontal) old.setHorizontallyScrolling(false);
+        }
+        if (view==null || view.getLineCount()!=1) return;
+        int available=view.getWidth()-view.getCompoundPaddingLeft()-view.getCompoundPaddingRight();
+        if (available<=0 || (view.getLayout().getEllipsisCount(0)==0
+                && view.getLayout().getLineWidth(0)<=available)) return;
+        scrollingTitle=view;
+        oldSelected=view.isSelected();
+        oldEllipsize=view.getEllipsize();
+        oldRepeat=view.getMarqueeRepeatLimit();
+        oldHorizontal=view.isHorizontallyScrollable();
+        if (!oldHorizontal) view.setHorizontallyScrolling(true);
+        view.setMarqueeRepeatLimit(-1);
+        view.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+        view.setSelected(true);
+    }
 
     // Only replace an exact duplicate from the current track. SystemUI owns
     // this label and may bind another page or track before we release it.
@@ -751,7 +987,7 @@ final class PixelDock {
     // overflow dot, hit testing, animation and all notification row colors.
     void tintShelf(boolean music) {
         View bg=null,icons=null;
-        if (music && reveal>0 && host.pull<.15f && shelfTarget instanceof ViewGroup shelf) {
+        if (music && (reveal>0 || host.compact() && !miniHidden) && host.pull<.15f && shelfTarget instanceof ViewGroup shelf) {
             for (int i=0;i<shelf.getChildCount();i++) {
                 View child=shelf.getChildAt(i);
                 String name=child.getClass().getSimpleName();
@@ -810,10 +1046,12 @@ final class PixelDock {
     }
 
     void close() {
+        bottomText(false);
         compactContainer(false);
         tintShortcuts(false);
         coverBackground(false);
         bindArtist(null);
+        bindMarquee(null);
         tonePlayer(null);
         palette.close();
         restore();
@@ -854,6 +1092,11 @@ final class PixelDock {
                 pulse=(float)a.getAnimatedValue();
                 invalidate();
             });
+        }
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (event.getActionMasked()==MotionEvent.ACTION_DOWN && !acceptsPillDown(getY()+event.getY()))
+                return false;
+            return super.onTouchEvent(event);
         }
         @Override public CharSequence getAccessibilityClassName(){return Button.class.getName();}
         @Override protected void drawableStateChanged() {

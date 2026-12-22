@@ -185,17 +185,14 @@ public class PixelCompatibilityTest {
     @Test public void reserveSpaceBelowMediaAndAboveFingerprint() {
         SceneLayout band=new SceneLayout();
         assertTrue(band.place(2400,3,620,1120,1800));
-        assertTrue(band.switchTop>=1120);
-        assertTrue(band.top>=band.switchTop+132);
+        assertEquals(1120+36,band.top);
         assertTrue(band.bottom<=1770);
     }
 
-    @Test public void useUpperSpaceWhenPlayerIsLow() {
+    @Test public void neverAssumeSpaceAboveLowPlayerIsVacant() {
         SceneLayout band=new SceneLayout();
-        assertTrue(band.place(2400,3,1340,1740,1800));
-        assertTrue(band.top>=528);
-        assertEquals(band.bottom,band.switchTop);
-        assertTrue(band.switchTop+132<=1340);
+        assertFalse(band.place(2400,3,1340,1740,1800));
+        assertEquals(0,band.bottom-band.top);
     }
 
     @Test public void reserveUnlockAreaWithoutNativeIcon() {
@@ -422,7 +419,7 @@ public class PixelCompatibilityTest {
                 "fading-away","fading-away",true,false,false,"fading=true");
     }
 
-    @Test public void pixel10VideoUsesTheUpperBandAndKeepsTheSensorInTheHeader() {
+    @Test public void pixel10VideoReservesTheEntireSensor() {
         SceneLayout layout=new SceneLayout();
         for (int scale:new int[]{1,2,3}) {
             float dp=1.35f*scale;
@@ -430,8 +427,8 @@ public class PixelCompatibilityTest {
             assertTrue(layout.dock(h,dp,start,end,sensor,990*scale));
             assertEquals(start,layout.top);
             assertTrue(layout.bottom<=sensor-9*dp);
-            assertTrue(layout.bottom-layout.top>510*scale);
-            assertTrue(start+layout.travel+.40f*(end-start)>990*scale+5*dp);
+            assertTrue(layout.bottom-layout.top>200*dp);
+            assertTrue(end+layout.travel<=sensor-9*dp);
             assertTrue(end+layout.travel<=h-95*dp);
             float factor=SceneLayout.switchScale(576*scale,dp,235*scale);
             assertTrue((60+73*factor)*dp<235*scale);
@@ -440,10 +437,75 @@ public class PixelCompatibilityTest {
         }
     }
 
+    @Test public void sceneWashOnlySpansTheLockSideOfAnUnlock() {
+        assertTrue(SceneFade.keepWash("going-away",true,0));
+        assertTrue(SceneFade.keepWash("fading-away",true,465));
+        assertFalse(SceneFade.keepWash("fading-away",true,600));
+        assertTrue(SceneFade.keepWash("bouncer-guard",true,1200));
+        assertFalse(SceneFade.keepWash("bouncer",false,1));
+        assertFalse(SceneFade.keepWash("bar-state-0",true,551));
+        assertFalse(SceneFade.keepWash("shade",true,10));
+        assertFalse(SceneFade.keepWash("shown",true,120));
+    }
+
+    @Test public void sceneClockLookupExcludesUnrelatedClocks() {
+        assertTrue(DockColors.sceneFace("com.android.systemui.shared.clocks.view.FlexClockViewGroup"));
+        assertTrue(DockColors.sceneFace("com.android.systemui.customization.clocks.view.DigitalClockTextView"));
+        assertFalse(DockColors.sceneFace("com.android.systemui.statusbar.policy.Clock"));
+        assertFalse(DockColors.sceneFace("android.widget.TextClock"));
+    }
+
+    @Test public void pixelSevenProLeavesSpaceForThePillAndTransportRow() {
+        SceneLayout layout=new SceneLayout();
+        assertTrue(layout.dock(3120,3.5f,606,1222,2239,2481));
+        assertEquals(1588,606+layout.travel);
+        assertEquals(1588-42,layout.bottom); // 12 dp gap before the docked card
+        assertTrue(layout.bottom<2239);
+        assertTrue(1222+layout.travel<=2810);
+        assertTrue(layout.dock(2856,3f,744,1272,1975,2209));
+        assertEquals(673,layout.travel);
+    }
+
+    @Test public void pixelNineXlUsesSpaceAboveSensorAndLiftsOnlyOccupiedSlots() {
+        SceneLayout layout=new SceneLayout();
+        assertTrue(layout.dock(2992,3f,739,1267,2118,2348));
+        assertEquals(2088,1267+layout.travel);
+        assertEquals(1524,layout.bottom);
+        for (int i=1;i<=100;i++) assertEquals(layout.travel,SceneLayout.playerShift(2992,layout.travel,i/100f,true));
+        assertEquals(544,SceneLayout.lift(739,528,1283,3f,0,0));
+        assertEquals(0,SceneLayout.lift(739,528,739,3f,0,0));
+        assertEquals(0,SceneLayout.lift(739,528,1283,3f,0,1));
+        assertEquals(0,SceneLayout.lift(739,528,1283,3f,1,0));
+        assertTrue(layout.dock(2992,3f,739,1267,1800,2040));
+        assertTrue(739+layout.travel>=2070);
+    }
+
+    @Test public void composeWakeWaitIsBoundedAndCannotRestartDuringAnAnimation() {
+        SceneLayout.FirstFrame first=new SceneLayout.FirstFrame();
+        assertTrue(first.waitForLayer(100,true,false));
+        assertTrue(first.waitForLayer(117,true,true));
+        assertFalse(first.waitForLayer(134,true,true));
+        first.arm();
+        assertTrue(first.waitForLayer(200,true,true));
+        assertFalse(first.waitForLayer(250,true,true));
+        first.arm();
+        assertFalse(first.waitForLayer(300,false,true));
+        assertFalse(first.waitForLayer(301,true,true));
+    }
+
+    @Test public void compactSceneParksOnlyThePlayerAndRestoresItsAnchor() {
+        assertEquals(0,SceneLayout.playerShift(3120,1562,0,false));
+        assertEquals(3120,SceneLayout.playerShift(3120,1562,0,true));
+        assertEquals(606,SceneLayout.origin(3726,606,3120));
+        assertEquals(606,SceneLayout.origin(606,606,3120));
+        assertEquals(1562,SceneLayout.playerShift(3120,1562,1,true));
+        assertEquals(0,SceneLayout.playerShift(3120,0,1,true));
+    }
+
     @Test public void rejectUnsafeDockAndClearPreviousTravel() {
         SceneLayout layout=new SceneLayout();
         assertTrue(layout.dock(1280,1.35f,333,570,885,990));
-        assertFalse(layout.dock(1280,1.35f,333,570,900,1060));
+        assertFalse(layout.dock(1280,1.35f,333,570,651,1060));
         assertEquals(0,layout.travel);
         assertFalse(layout.dock(1280,1.35f,333,570,0,0));
         assertTrue(layout.place(1280,1.35f,333,570,885));

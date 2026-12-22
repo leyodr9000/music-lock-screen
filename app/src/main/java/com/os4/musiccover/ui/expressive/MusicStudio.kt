@@ -11,6 +11,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -18,6 +20,7 @@ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Subject
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -66,8 +69,9 @@ import kotlin.math.*
 
 internal data class LockOptions(
     val enabled: Boolean = true, val cover: Boolean = true, val style: Int = 0, val coverChoice: Int = 0,
-    val bias: Float = .34f, val clock: Boolean = true, val compact: Boolean = true, val lyrics: Boolean = true,
-    val fullShade: Boolean = false, val fingerprint: Int = 0,
+    val bias: Float = .34f, val coverHeight: Float = 1f, val clock: Boolean = true, val compact: Boolean = true, val lyrics: Boolean = true,
+    val fullShade: Boolean = false, val fingerprint: Int = 0, val playerGap: Int = -1,
+    val pillGap: Int = -1, val scrollTitle: Boolean = true,
     val keep: Boolean = true, val translate: Boolean = true, val online: Boolean = false,
     val gap: Int = 22, val seconds: Int = 0, val sweep: Boolean = true, val duet: Boolean = true,
     val align: Int = 0, val size: Float = 25f, val neighborSize: Float = surroundingDefault(size),
@@ -78,6 +82,10 @@ internal data class LockOptions(
         .putBoolean(if (remote) "enabled" else "lock_enabled", enabled)
         .putBoolean(if (remote) "online" else "lock_online", online)
         .putInt("cover_choice", coverChoice)
+        .putFloat("cover_height", coverHeight)
+        .putInt("player_gap_dp", playerGap)
+        .putInt("pill_gap_dp", pillGap)
+        .putBoolean("scroll_title", scrollTitle)
         .putBoolean("notification_full_shade", fullShade)
         .putInt("fingerprint_style", fingerprint)
         .putBoolean("cover", cover).putInt("style", style).putFloat("bias", bias)
@@ -97,6 +105,10 @@ internal data class LockOptions(
             return LockOptions(
                 enabled = p.getBoolean("lock_enabled", true),
                 coverChoice = p.getInt("cover_choice", 0),
+                coverHeight = p.getFloat("cover_height", 1f).takeIf { it.isFinite() }?.coerceIn(.5f, 1f) ?: 1f,
+                playerGap = p.getInt("player_gap_dp", -1).takeIf { it in 0..4096 } ?: -1,
+                pillGap = p.getInt("pill_gap_dp", -1).takeIf { it in 0..4096 } ?: -1,
+                scrollTitle = p.getBoolean("scroll_title", true),
                 fullShade = p.getBoolean("notification_full_shade", false),
                 fingerprint = p.getInt("fingerprint_style", 0).takeIf { it in 0..2 } ?: 0,
                 cover = p.getBoolean("cover", true), style = p.getInt("style", 0).coerceIn(0, 2),
@@ -115,7 +127,7 @@ internal data class LockOptions(
 }
 
 private enum class Sheet { COVER, FINGERPRINT, NOTIFICATIONS, HOLD, THEME, LANGUAGE, HELP, RESET, NETWORK, RESTART, DIAGNOSTICS }
-private enum class StudioPage { HOME, STYLE, PROVIDERS, ABOUT }
+private enum class StudioPage { HOME, STYLE, PROVIDERS, ABOUT, PLAYER, PILL }
 
 internal fun MotionScheme.pageMotion(forward: Boolean): ContentTransform {
     val sign = if (forward) 1 else -1
@@ -232,6 +244,11 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                 ProjectAbout(::home)
             } else if (destination == StudioPage.PROVIDERS) {
                 LyricProviders(::home)
+            } else if (destination == StudioPage.PLAYER || destination == StudioPage.PILL) {
+                val pill = destination == StudioPage.PILL
+                PlayerPositionPage(options, pill, {
+                    edit(if (pill) options.copy(pillGap = it) else options.copy(playerGap = it))
+                }, ::home, check, sync == Sync.FAILED, { retry++ })
             } else if (destination == StudioPage.STYLE) {
                 LyricStylePage(options, ::edit, sync, { retry++ }, ::home)
             } else {
@@ -240,17 +257,12 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                         Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
                             WindowInsetsSides.Horizontal + WindowInsetsSides.Top)).padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f).padding(start = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(Modifier.weight(1f).padding(start = 4.dp)) {
                                 Text(str(R.string.app_name), Modifier.semantics { heading() },
                                     style = if (str(R.string.app_name).length > 10) MaterialTheme.typography.titleLarge
-                                        else MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                                Surface(shape = CircleShape, color = colors.primaryContainer,
-                                    contentColor = colors.onPrimaryContainer) {
-                                    Text("v${BuildConfig.VERSION_NAME}",
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                }
+                                        else MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                Text("v${BuildConfig.VERSION_NAME}", color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelMedium)
                             }
                             IconButton(onClick = { sheet = Sheet.THEME }) {
                                 Icon(Icons.Rounded.Palette, str(R.string.music_appearance))
@@ -300,7 +312,18 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                                     Modifier.padding(start = 12.dp, top = 10.dp), color = colors.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodyMedium)
                             }
-                            Section(R.string.cover_clock_section)
+                            Section(R.string.music_layout_section)
+                            SettingsCluster {
+                                PositionLinks(s.playerGap, s.pillGap,
+                                    { page = StudioPage.PLAYER }, { page = StudioPage.PILL })
+                                LinkRow(R.string.music_fingerprint, Icons.Rounded.Fingerprint,
+                                    detail = if (conflict) str(R.string.music_fp_external) else null,
+                                    value = str(if (conflict || unavailable) R.string.music_fp_skip
+                                        else fingerprintLabels[s.fingerprint])) {
+                                    sheet = Sheet.FINGERPRINT
+                                }
+                            }
+                            Section(R.string.music_playback_section)
                             SettingsCluster {
                                 LinkRow(R.string.music_album, Icons.Rounded.Album,
                                     value = str(if (s.cover) coverLabels[s.style] else R.string.music_off)) {
@@ -309,11 +332,8 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                                 Setting(R.string.music_clock, Icons.Rounded.Schedule, s.clock) {
                                     edit(s.copy(clock = it))
                                 }
-                                LinkRow(R.string.music_fingerprint, Icons.Rounded.Fingerprint,
-                                    detail = if (conflict) str(R.string.music_fp_external) else null,
-                                    value = str(if (conflict || unavailable) R.string.music_fp_skip
-                                        else fingerprintLabels[s.fingerprint])) {
-                                    sheet = Sheet.FINGERPRINT
+                                Setting(R.string.music_scroll_title, Icons.AutoMirrored.Rounded.Subject, s.scrollTitle) {
+                                    edit(s.copy(scrollTitle = it))
                                 }
                                 Setting(R.string.music_compact, Icons.Rounded.PlayCircle, s.compact) {
                                     edit(s.copy(compact = it))
@@ -375,6 +395,10 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                             listOf(Icons.Rounded.Fullscreen, Icons.Rounded.CropSquare, Icons.Rounded.Wallpaper)) {
                             // Re-selecting the current style also leaves the lyric or collapsed page.
                             edit(s.copy(style = it, coverChoice = s.coverChoice + 1))
+                        }
+                        Reveal(s.style != 2) {
+                            Adjust(if (s.style == 1) R.string.music_cover_size else R.string.music_cover_height,
+                                s.coverHeight, .5f..1f, true) { edit(s.copy(coverHeight = it)) }
                         }
                         Reveal(s.style == 0) {
                             Adjust(R.string.cover_bias, s.bias, 0f..1f, true) { edit(s.copy(bias = it)) }
@@ -496,16 +520,18 @@ private fun Master(enabled: Boolean, sync: Sync, update: (Boolean) -> Unit) {
     val twist by animateFloatAsState(if (enabled) 0f else -42f,
         spring(.4f, 430f), label = "logo rotation")
     val label = str(R.string.music_master)
-    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(32.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 108.dp)
+    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(30.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 88.dp)
             .semantics { contentDescription = label }
             .toggleable(enabled, role = Role.Switch, onValueChange = update)
             .padding(start = 15.dp, end = 17.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            val accent by studioColor(if (enabled) c.primary else c.outline)
+            val accent by studioColor(if (enabled) c.onPrimaryContainer else c.outline)
             // The adaptive mask includes extra space around the symbol for launcher motion.
-            Icon(painterResource(R.drawable.ic_launcher_monochrome), null,
-                Modifier.size(68.dp).rotate(twist).scale(1.78f + twist * .005f), tint = accent)
+            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_launcher_monochrome), null,
+                    Modifier.requiredSize(92.dp).rotate(twist).scale(1f + twist * .003f), tint = accent)
+            }
             Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
                 Text(str(if (enabled) R.string.music_on else R.string.music_off),
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -526,7 +552,7 @@ private fun Master(enabled: Boolean, sync: Sync, update: (Boolean) -> Unit) {
 }
 
 @Composable internal fun Section(label: Int) {
-    Text(str(label), Modifier.padding(start = 12.dp, top = 21.dp, bottom = 9.dp).semantics { heading() },
+    Text(str(label), Modifier.padding(start = 12.dp, top = 17.dp, bottom = 8.dp).semantics { heading() },
         style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
 }
 
@@ -582,7 +608,7 @@ private val alignLabels = listOf(R.string.lyrics_align_left, R.string.lyrics_ali
         indication = LocalIndication.current, role = Role.Button, onClick = click)
     else Modifier.toggleable(checked, interactionSource = source, indication = LocalIndication.current,
         role = Role.Switch) { click() }
-    Row(Modifier.fillMaxWidth().heightIn(min = if (detail == null) 60.dp else 72.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = if (detail == null) 56.dp else 68.dp)
         .graphicsLayer { scaleX = compression; scaleY = 1f + 1.55f * (compression - 1f) }
         .clip(RoundedCornerShape(curve.coerceAtLeast(0.dp))).background(bg).then(behavior)
         .padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -783,10 +809,11 @@ private val holdTimes = listOf(15, 30, 60, 120, 300, 600, 1800, 0)
     }
 }
 
-private suspend fun requestSystemUi(context: Context, fingerprintOnly: Boolean = false): String {
+internal suspend fun requestSystemUi(context: Context, fingerprintOnly: Boolean = false, placementOnly: Boolean = false): String {
     val result = kotlinx.coroutines.CompletableDeferred<String?>()
     val request = Intent(context.packageName + ".PIXEL_REPORT")
         .putExtra("fingerprintOnly", fingerprintOnly)
+        .putExtra("placementOnly", placementOnly)
         .putExtra("english", context.resources.configuration.locales[0].language == "en")
         .setPackage("com.android.systemui").addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
     val receiver = object : BroadcastReceiver() {
@@ -805,7 +832,27 @@ private fun DiagnosticDialog(dismiss: () -> Unit) {
     var report by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { report = requestSystemUi(context) }
     val text = report
-    AlertDialog(onDismissRequest = dismiss,
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    fun notifySave(success: Boolean) {
+        android.widget.Toast.makeText(context,
+            if (success) R.string.music_diag_saved else R.string.music_diag_save_failed,
+            android.widget.Toast.LENGTH_SHORT).show()
+    }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri!=null && !text.isNullOrBlank()) scope.launch {
+            saving=true
+            val ok=withContext(Dispatchers.IO) {
+                runCatching {
+                    val output=checkNotNull(context.contentResolver.openOutputStream(uri,"wt"))
+                    output.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
+                }.isSuccess
+            }
+            saving=false
+            notifySave(ok)
+        }
+    }
+    AlertDialog(onDismissRequest = { if (!saving) dismiss() },
         icon = { Icon(Icons.Rounded.Troubleshoot, null) },
         title = { Text(str(R.string.music_diagnostics)) },
         text = {
@@ -814,6 +861,14 @@ private fun DiagnosticDialog(dismiss: () -> Unit) {
                 text.isBlank() -> Text(str(R.string.music_diag_unavailable))
                 else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(str(R.string.music_diag_hint), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = {
+                        runCatching { save.launch("MusicLockScreen-"+System.currentTimeMillis()+".txt") }
+                            .onFailure { notifySave(false) }
+                    }, enabled = !saving) {
+                        Icon(Icons.Rounded.Save, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(str(R.string.music_diag_save))
+                    }
                     Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         val chunks = remember(text) { text.lines().chunked(10).map { it.joinToString("\n") } }
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp), contentPadding = PaddingValues(14.dp)) {
@@ -827,11 +882,11 @@ private fun DiagnosticDialog(dismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            if (!text.isNullOrBlank()) Button(onClick = {
+            if (!text.isNullOrBlank()) Button(enabled = !saving, onClick = {
                 val clip = ClipData.newPlainText(context.getString(R.string.music_diagnostics), text)
                 context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
                 dismiss()
             }) { Text(str(R.string.music_diag_copy)) }
         },
-        dismissButton = { TextButton(onClick = dismiss) { Text(str(R.string.music_done)) } })
+        dismissButton = { TextButton(enabled = !saving, onClick = dismiss) { Text(str(R.string.music_done)) } })
 }

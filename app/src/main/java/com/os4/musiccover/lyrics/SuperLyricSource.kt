@@ -87,10 +87,31 @@ object SuperLyricSource {
      * Every method is wrapped: these arrive on whichever thread the binder likes and an
      * exception here is an exception in SystemUI.
      */
+    @Volatile private var lastFrameAt=0L
+    @Volatile private var stops=0
+    @JvmStatic
+    fun signals(player: String?,track: TrackIdentity?): String {
+        val view=sView
+        val age=if (lastFrameAt==0L) -1 else android.os.SystemClock.elapsedRealtime()-lastFrameAt
+        val match=when {
+            view==null -> "no-frame"
+            view.lyric.lines.isEmpty() -> "empty"
+            player==null || track==null -> "unknown"
+            view.publisher!=null && view.publisher!=player -> "other-player"
+            isTrack(view,track,player) -> "yes"
+            view.lyric.title.isBlank() -> "missing-identity"
+            track.accepts(view.lyric.title,null) -> "artist-mismatch"
+            else -> "title-mismatch"
+        }
+        return "SuperLyric owner=${LyricTrace.player(sPlayer)} docs=$sPlayerDocs ageMs=$age stops=$stops " +
+            "rows=${view?.lyric?.lines?.size ?: 0} match=$match error=${sError!=null}"
+    }
+
     private object Listener : LyricListener {
         override fun onLyric(view: LyricView) {
             try {
                 val lyric = view.lyric
+                lastFrameAt=android.os.SystemClock.elapsedRealtime()
                 val fresh = synchronized(sViewLock) {
                     sView = view
                     sFrames++
@@ -106,13 +127,18 @@ object SuperLyricSource {
                 }
                 // A new lyric document means a new song's words can be drawn; a frame of the
                 // same document only moved the position, which the MediaSession already drives.
-                if (fresh) LockLyrics.onProviderLyrics()
+                if (fresh) {
+                    PixelLyrics.note("super doc owner=${LyricTrace.player(view.publisher)} rows=${lyric.lines.size}")
+                    LockLyrics.onProviderLyrics()
+                }
             } catch (t: Throwable) {
                 sError = t.toString()
             }
         }
 
         override fun onStop(stop: Stop) {
+            stops++
+            PixelLyrics.note("super stop")
             try {
                 synchronized(sViewLock) {
                     sView = null
@@ -320,6 +346,14 @@ object SuperLyricSource {
         // while a file and Lyricon leave the line as published (2026-11-18 review).
         return built
     }
+
+    @JvmStatic
+    fun retryIfMissing() {
+        if (!sAttached) attach()
+    }
+
+    @JvmStatic
+    fun status() = "superAttached=$sAttached superFrames=$sFrames superState=" + sState.replace(" ", "_")
 
     private fun fits(v: Long) = v in 0L..Int.MAX_VALUE.toLong()
 

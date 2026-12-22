@@ -24,6 +24,53 @@ public final class PixelEntry extends XposedModule {
     final long reportStart=android.os.SystemClock.elapsedRealtime();
     final PixelReport report=new PixelReport(reportStart);
     RelockProbe probe;
+    final LockTrace trace=new LockTrace(reportStart);
+    void mark(String label) { trace.add(android.os.SystemClock.elapsedRealtime(),label,-1); }
+
+    private String diagnosticText(boolean english) {
+        String header="Music Lock Screen "+BuildConfig.VERSION_NAME+" / "+(scene!=null?"Scene":"View")
+                +" / API "+Build.VERSION.SDK_INT+" / "+Build.MODEL+"\n";
+        StringBuilder out=new StringBuilder(header);
+        try {
+            if (scene!=null) out.append(scene.diagnostics()).append(colors==null?"":" "+colors.status()).append('\n');
+            if (host!=null) {
+                out.append(host.diagnostics()).append('\n');
+                if (host.lyrics) out.append(host.resolver.summary(english)).append('\n');
+                out.append(host.resolver.probe()).append('\n')
+                        .append(host.lockProbe.stats()).append('\n');
+            }
+            out.append(trace.digest());
+            if (probe!=null) out.append(LockTrace.section("relock",probe.snapshot(english),24000,false));
+            out.append(LockTrace.section("transitions (newest first)",trace.history(),36000,false));
+            out.append(LockTrace.section("visibility",report.snapshot(),18000,true));
+            if (host!=null) out.append(LockTrace.section("lyrics",host.resolver.history(),40000,false));
+        } catch (Throwable ignored) { out.append("\npartial report"); }
+        return out.toString();
+    }
+
+    private void watchView(Context context) {
+        IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_USER_PRESENT);
+        Gen.receiver(context.getApplicationContext(),new BroadcastReceiver() {
+            private int wake;
+            private final Runnable sample=()->{
+                PixelHost live=host;
+                if (live!=null && !live.closed)
+                    mark("wake#"+wake+" "+live.lastDecision+" "+live.lockProbe.stats()+" "+lockFlags());
+            };
+            private final android.os.Handler handler=Gen.handler();
+            @Override public void onReceive(Context c,Intent i) {
+                handler.removeCallbacks(sample);
+                if (Intent.ACTION_SCREEN_ON.equals(i.getAction())) {
+                    mark("screen-on#"+(++wake)+" "+lockFlags());
+                    handler.postDelayed(sample,450);
+                    handler.postDelayed(sample,1650);
+                    handler.postDelayed(sample,3750);
+                } else mark(Intent.ACTION_SCREEN_OFF.equals(i.getAction())?"screen-off":"user-present");
+            }
+        },filter,Context.RECEIVER_NOT_EXPORTED);
+    }
     final SceneFade wakeFade=new SceneFade();
 
     private void registerReport(Context context) {
@@ -34,21 +81,21 @@ public final class PixelEntry extends XposedModule {
                 @Override public void onReceive(Context c, Intent intent) {
                     if (!isOrderedBroadcast() || !action.equals(intent.getAction())
                             || !BuildConfig.APPLICATION_ID.equals(getSentFromPackage())) return;
+                    if (intent.getBooleanExtra("placementOnly",false)) {
+                        setResultData(host==null || host.closed ? "" : host.placementReport());
+                        return;
+                    }
                     if (intent.getBooleanExtra("fingerprintOnly",false)) {
                         try { setResultData(host==null || host.closed ? "unknown" : host.guard.status()); }
                         catch (RuntimeException ignored) { setResultData("unknown"); }
                         return;
                     }
-                    setResultData("Music Lock Screen "+BuildConfig.VERSION_NAME
-                            +" / "+(scene!=null ? "Scene" : "View")+" / API "+Build.VERSION.SDK_INT
-                            +" / "+Build.MODEL+"\n"+(scene==null ? "" : scene.diagnostics()+"\n")
-                            +(host==null ? "" : host.diagnostics()+"\n")
-                            +(probe==null ? "" : probe.snapshot(intent.getBooleanExtra("english",host!=null && host.text==LockText.EN))+"\n")
-                            +report.snapshot());
+                    setResultData(diagnosticText(intent.getBooleanExtra("english",host!=null && host.text==LockText.EN)));
                 }
             },new IntentFilter(action),BuildConfig.APPLICATION_ID+".permission.READ_PIXEL_REPORT",
                     null,Context.RECEIVER_EXPORTED);
             reporting=true;
+            if (scene==null) watchView(context);
         } catch (Throwable t) { Log.w(TAG,"Diagnostic receiver unavailable",t); }
     }
     private volatile Object keyguard, status;
@@ -56,6 +103,70 @@ public final class PixelEntry extends XposedModule {
     PixelHost host;
     private BouncerState pin;
     SceneMedia scene;
+    SceneColors colors;
+
+    // Only decorate the background inside a lock model's Card and the
+    // Expandable invoked synchronously by KeyguardShortcut. The shortcut
+    // composable resets its own default Modifier on this SystemUI build.
+    private void installColors(ClassLoader loader) {
+        try { colors=new SceneColors(loader); }
+        catch (Throwable unavailable) { Log.w(TAG,"Scene filters unavailable",unavailable); return; }
+        try {
+            Class<?> media=loader.loadClass(HOST+".media.remedia.ui.compose.MediaKt");
+            installFilter(loader,media,"Card",media,"CardBackground",colors.art,true);
+        } catch (Throwable t) { colors.art.failedAt("resolve",t); Log.w(TAG,"Scene cover filter unavailable",t); }
+        try {
+            Class<?> shortcuts=loader.loadClass(HOST+".keyguard.ui.composable.elements.ShortcutElementProvider");
+            Class<?> expandable=loader.loadClass("com.android.compose.animation.ExpandableKt");
+            installFilter(loader,shortcuts,"KeyguardShortcut",expandable,"Expandable",colors.buttons,false);
+        } catch (Throwable t) { colors.buttons.failedAt("resolve",t); Log.w(TAG,"Scene shortcut filter unavailable",t); }
+    }
+
+    private void installFilter(ClassLoader loader,Class<?> owner,String outer,Class<?> content,String inner,
+                               SceneColors.Filter filter,boolean media) throws Exception {
+        Class<?> composer=loader.loadClass("androidx.compose.runtime.Composer");
+        Class<?> modifier=loader.loadClass("androidx.compose.ui.Modifier");
+        Class<?> model=media ? loader.loadClass(HOST+".media.remedia.ui.viewmodel.MediaViewModel") : null;
+        var parents=SceneColorRoute.find(owner,outer,model,composer);
+        var children=SceneColorRoute.find(content,inner,modifier,composer);
+        if (parents.isEmpty() || children.isEmpty()) {
+            filter.stage=parents.isEmpty()?"no-parent":"no-child";
+            return;
+        }
+        ThreadLocal<Boolean> inside=new ThreadLocal<>();
+        for (var child:children) {
+            try {
+                hook(child.method).intercept(chain -> {
+                    if (!filter.installed || !Boolean.TRUE.equals(inside.get())) return chain.proceed();
+                    // One Expandable overload can delegate to another. Decorate only once.
+                    inside.set(false);
+                    try {
+                        Object[] args=filter.wrap(chain.getArgs(),child.slot);
+                        return args==null ? chain.proceed() : chain.proceed(args);
+                    } finally { inside.set(true); }
+                });
+                filter.children++;
+            } catch (Throwable t) { filter.failedAt("child",t); }
+        }
+        if (filter.children==0) return;
+        for (var parent:parents) {
+            try {
+                hook(parent.method).intercept(chain -> {
+                    Boolean old=inside.get();
+                    boolean match=!media || scene.lockModel(chain.getArgs().get(parent.slot));
+                    if (match) filter.hits++;
+                    inside.set(match);
+                    try { return chain.proceed(); }
+                    finally { if (old==null) inside.remove(); else inside.set(old); }
+                });
+                filter.parents++;
+                filter.installed=true;
+                try { deoptimize(parent.method); }
+                catch (Throwable t) { filter.failedAt("deopt",t); }
+            } catch (Throwable t) { filter.failedAt("parent",t); }
+        }
+        if (filter.installed && filter.stage.equals("resolve")) filter.stage="ok";
+    }
     private Field shadeExpanded, windowBouncer;
     final CardArtwork cards=new CardArtwork();
     private volatile Object shade;
@@ -105,7 +216,9 @@ public final class PixelEntry extends XposedModule {
     // Never retain the rear wash across an unlock, occlusion, doze or shade change.
     boolean credentialTransition() throws IllegalAccessException {
         Object k=keyguard,s=status;
-        return scene==null && k!=null && s!=null && showing.getBoolean(k)
+        if (scene!=null) return sceneLockSurface() && !going.getBoolean(k)
+                && (pin.active(k) || windowBouncerShowing());
+        return k!=null && s!=null && showing.getBoolean(k)
                 && !going.getBoolean(k) && !fading.getBoolean(k) && !occluded.getBoolean(k)
                 && !dozing.getBoolean(s) && !dreaming.getBoolean(s) && state.getInt(s)==1
                 && (pin.active(k) || host!=null && host.bouncer!=null && host.bouncer.isShown());
@@ -131,7 +244,7 @@ public final class PixelEntry extends XposedModule {
     // Only the appearance handoff may ignore a late dreaming/dozing flag.
     boolean wakingLock() throws IllegalAccessException {
         Object s=status;
-        return scene==null && s!=null && state.getInt(s)==1 && keyguardPresent();
+        return s!=null && state.getInt(s)==1 && keyguardPresent();
     }
 
     boolean lockSurface() throws IllegalAccessException {
@@ -140,9 +253,23 @@ public final class PixelEntry extends XposedModule {
                 && !dozing.getBoolean(s) && !dreaming.getBoolean(s) && !occluded.getBoolean(k);
     }
 
+    boolean sceneLockSurface() throws IllegalAccessException {
+        Object k=keyguard,s=status;
+        return scene!=null && k!=null && s!=null && state.getInt(s)==1
+                && showing.getBoolean(k) && !occluded.getBoolean(k)
+                && !dreaming.getBoolean(s) && !dozing.getBoolean(s) && !inQuickSettings();
+    }
+
     boolean lockedShade() throws IllegalAccessException {
         Object s=status;
-        return scene==null && s!=null && state.getInt(s)==2 && !dreaming.getBoolean(s)
+        if (scene!=null) {
+            Object k=keyguard;
+            return s!=null && k!=null && (state.getInt(s)==2 || state.getInt(s)==1 && inQuickSettings())
+                    && showing.getBoolean(k) && !going.getBoolean(k) && !occluded.getBoolean(k)
+                    && !dreaming.getBoolean(s) && !dozing.getBoolean(s) && !pin.active(k)
+                    && !windowBouncerShowing() && (!fading.getBoolean(k) || wakeFade.carried());
+        }
+        return s!=null && state.getInt(s)==2 && !dreaming.getBoolean(s)
                 && !dozing.getBoolean(s) && keyguardPresent();
     }
 
@@ -325,6 +452,7 @@ public final class PixelEntry extends XposedModule {
                     for (java.lang.reflect.Method method:element.getDeclaredMethods())
                         if (method.getName().equals("LockscreenElement")) deoptimize(method);
                 } catch (Throwable t) { Log.w(TAG,"Using direct media location",t); }
+                installColors(loader);
                 hook(scene.carousel).intercept(chain -> {
                     Object[] args=scene.observe(chain.getArgs());
                     return args==null ? chain.proceed() : chain.proceed(args);
@@ -347,7 +475,7 @@ public final class PixelEntry extends XposedModule {
                     if (live!=null && live.visible && live.root==chain.getThisObject()) {
                         try {
                             android.view.MotionEvent event=(android.view.MotionEvent)chain.getArgs().get(0);
-                            if (live.mini!=null && live.mini.route(event)) return true;
+                            if (live.mini.route(event)) return true;
                             live.observe(event);
                         }
                         catch (Throwable t) { live.fail(t); }
@@ -383,6 +511,7 @@ public final class PixelEntry extends XposedModule {
             if (host != null) host.close();
             registerReport(root.getContext());
             host = new PixelHost(this, root, getRemotePreferences("pixel_lock"));
+            mark("host-start");
             host.start();
             if (probe!=null) probe.watch(root);
         } catch (Throwable failure) {

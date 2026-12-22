@@ -42,7 +42,8 @@ final class FingerprintGuard extends View {
         View back=entry.findViewById(bgId), front=entry.findViewById(fgId);
         if (!(back instanceof ImageView b) || !(front instanceof ImageView f)) return "unsupported";
         return FingerprintStyle.classify(b.getImageAlpha(),f.getImageAlpha(),
-                entry.getTranslationZ()>=99f || scaled(b) || scaled(f),sized(b,entry) || sized(f,entry),
+                FingerprintStyle.customScale(host.entry.scene!=null,b.getScaleX(),b.getScaleY(),f.getScaleX(),f.getScaleY()),
+                sized(b,entry) || sized(f,entry),
                 b.getDrawable()!=null && f.getDrawable()!=null,
                 b.getDrawable() instanceof GradientDrawable && f.getDrawable() instanceof AnimatedStateListDrawable);
     }
@@ -60,9 +61,6 @@ final class FingerprintGuard extends View {
         return FingerprintStyle.fingerprint(middle,single,liveAlbum);
     }
 
-    private static boolean scaled(View view) {
-        return Math.abs(view.getScaleX()-1)>.01f || Math.abs(view.getScaleY()-1)>.01f;
-    }
     private static boolean sized(View layer,View entry) {
         ViewGroup.LayoutParams p=layer.getLayoutParams();
         if (p==null || entry.getWidth()==0 || entry.getHeight()==0) return false;
@@ -70,14 +68,50 @@ final class FingerprintGuard extends View {
                 || p.height>0 && Math.abs(p.height-entry.getHeight())>1;
     }
 
+    private String lastLayers="unknown";
+    private int lastMode;
+    private float lastZ,bx,by,fx,fy;
+    private boolean lastFinger;
+
+    // A retained Scene may keep an older, invisible holder with the same ID.
+    View visibleEntry(View v,int id) {
+        if (v.getVisibility()!=VISIBLE) return null;
+        if ((id>0 && v.getId()==id || v.getClass().getName().endsWith(".DeviceEntryIconView"))
+                && v.getWidth()>0 && v.getHeight()>0 && v.getGlobalVisibleRect(sensor)) return v;
+        if (v instanceof ViewGroup group) for (int i=0;i<group.getChildCount();i++) {
+            View result=visibleEntry(group.getChildAt(i),id);
+            if (result!=null) return result;
+        }
+        return null;
+    }
+
     String status() {
         View entry=host.fingerprint;
         if (entry==null || !entry.isAttachedToWindow())
             entry=host.root.findViewById(host.id("device_entry_icon_view"));
-        return inspect(entry);
+        String current=inspect(entry);
+        return host.entry.scene!=null && "unknown".equals(current) ? lastLayers : current;
     }
-    String diagnostics() { return " fpStyle="+host.fingerprintStyle+" fpLayers="+status()+" fpBlocked="+blocked; }
+    String diagnostics() { return " fpStyle="+host.fingerprintStyle+" fpLayers="+status()+" fpBlocked="+blocked
+            +" lastLayers="+lastLayers+" lastFingerprint="+lastFinger+" lastMode="+lastMode
+            +" lastZ="+lastZ+" scaleBg="+bx+"/"+by+" scaleFg="+fx+"/"+fy; }
+    int probeBits() {
+        return mode | (maskedBg?4:0) | (maskedFg?8:0) | (zone.radius>0?16:0)
+                | (LockProbe.opacity(bg)>0?32:0) | (LockProbe.opacity(fg)>0?64:0)
+                | (lastFinger?128:0) | ((blocked&255)<<8);
+    }
+    String probe() {
+        return "fp="+sensor.toShortString()+" zone="+zone.radius+" state="+state+" style="+host.fingerprintStyle
+                +" mode="+mode+" bg/fg="+LockProbe.opacity(bg)+"/"+LockProbe.opacity(fg)
+                +" masks="+maskedBg+"/"+maskedFg+" blocked="+blocked;
+    }
     boolean stock() { return "stock".equals(state); }
+    // The chosen setting may be suspended for a lock glyph or a third-party
+    // style. Only reclaim label space for the style actually applied.
+    int labelMode() {
+        if (!maskedBg) return 0;
+        return mode==2 && maskedFg ? 2 : mode==1 ? 1 : 0;
+    }
     boolean cutout() {
         if (mode!=0) return false;
         return bg==null || bg.getImageAlpha()!=0;
@@ -118,8 +152,17 @@ final class FingerprintGuard extends View {
 
     void prepare(boolean expanded) {
         clearCredentialTint();
-        // View has already passed the ON, dozing, dreaming and lock gates here.
-        prepare(expanded,host.entry.scene==null);
+        // Both paths have passed display, doze, dream and keyguard checks.
+        prepare(expanded,true);
+        if (expanded) {
+            lastLayers=state;
+            lastFinger=middle;
+            lastMode=mode;
+            if (host.fingerprint!=null && bg!=null && fg!=null) {
+                lastZ=host.fingerprint.getTranslationZ();
+                bx=bg.getScaleX(); by=bg.getScaleY(); fx=fg.getScaleX(); fy=fg.getScaleY();
+            }
+        }
     }
 
     private void prepare(boolean expanded,boolean liveAlbum) {

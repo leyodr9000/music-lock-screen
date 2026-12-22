@@ -277,6 +277,45 @@ public class ShadeMotionTest {
         }
     }
 
+    @Test public void shortSwipeMirrorsShortcutsAcrossCredentialHandoffAndReversal() {
+        ShadeMotion.CompactReturn r=new ShadeMotion.CompactReturn();
+        r.frame(true,true,false,0,0);
+        assertEquals(1,r.alpha(0,1,0),0);
+        assertEquals(.93f,r.alpha(0,.93f,16),0);
+        assertEquals(.75f,r.alpha(0,.75f,32),0);
+        r.frame(false,false,false,0,48);
+        for (float a:new float[]{.59f,.21f,.08f,.08f,.31f,.44f})
+            assertEquals(a,ShadeMotion.CompactCredential.alpha(false,a),0);
+        r.frame(true,true,false,0,500);
+        r.resumeCredential(.44f,500);
+        long now=500;
+        for (float a:new float[]{.48f,.68f,.75f,.52f,.81f,.98f,1})
+            assertEquals(a,r.alpha(0,a,now+=16),0);
+        assertFalse(r.fading());
+    }
+
+    @Test public void hiddenShortcutFrameDoesNotFlashOrDisablePillPermanently() {
+        ShadeMotion.CompactReturn r=new ShadeMotion.CompactReturn();
+        r.frame(true,true,false,0,0);
+        assertEquals(1,r.alpha(0,0,0),0);
+        assertEquals(.09f,r.alpha(0,.09f,16),0);
+        assertEquals(0,r.alpha(0,0,32),0);
+        assertEquals(0,r.alpha(0,0,64),0);
+        assertEquals(1,r.alpha(0,0,320),0);
+        assertEquals(1,r.alpha(0,-1,350),0);
+    }
+
+    @Test public void shortcutTrackingNeverOverridesShadePull() {
+        ShadeMotion.CompactReturn r=new ShadeMotion.CompactReturn();
+        r.frame(true,true,false,0,0);
+        assertEquals(.8f,r.alpha(0,.8f,0),0);
+        assertEquals(ShadeMotion.miniShadeAlpha(.1f),r.alpha(.1f,.7f,16),0);
+        r.frame(true,false,true,1,60);
+        assertEquals(0,r.alpha(1,.8f,60),0);
+        r.frame(true,true,false,0,500);
+        assertEquals(0,r.alpha(0,.8f,500),0);
+    }
+
     @Test public void pillIsHiddenOverPasswordAndReturnsWithoutAnOpacityJump() {
         assertEquals(0,ShadeMotion.CompactCredential.alpha(true,1),0);
         assertEquals(0,ShadeMotion.CompactCredential.alpha(false,-1),0);

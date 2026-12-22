@@ -16,6 +16,9 @@ final class PixelArtwork extends View {
     private final Rect source=new Rect();
     private final Path corners=new Path();
     private RenderNode blur=new RenderNode("Album wash"),oldWash=new RenderNode("Previous album");
+    // Only the module's own artwork/lyric drawing commands. Do not record
+    // the system player, wallpaper, notifications or credential surface.
+    private final RenderNode foreground=new RenderNode("Lock artwork");
     private Bitmap outgoing;
     private float shadeFade;
     private int blurStep;
@@ -43,7 +46,45 @@ final class PixelArtwork extends View {
     private float mix=1;
     private int direction;
     private static final int RADIUS=10;
-    private final RenderNode[] neighbors=new RenderNode[RADIUS*2+1];
+    private static final class Neighbor {
+        final RenderNode node=new RenderNode("Lyric row");
+        String title,translation;
+        int align;
+        float baseline,size;
+        Neighbor(RenderEffect blur) { node.setRenderEffect(blur); }
+
+        boolean matches(String text,String sub,int gravity,float font,float px,int width,int height) {
+            return node.hasDisplayList() && title!=null && title.equals(text) && translation.equals(sub)
+                    && align==gravity && baseline==font && size==px
+                    && node.getWidth()==width && node.getHeight()==height;
+        }
+    }
+    // Split once at the larger font size. A focus change must never move
+    // a word between rows or resize the type. Very long tails can still pan.
+    private static final class Wrap {
+        String value,first,second;
+        float size,width;
+        void measure(TextPaint paint,String text,float font,float available) {
+            if (size==font && width==available && text.equals(value)) return;
+            size=font;
+            width=available;
+            first=value=text;
+            second=null;
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(font);
+            int n=paint.breakText(text,true,available,null);
+            if (n<=0 || n>=text.length()) return;
+            if (Character.isLowSurrogate(text.charAt(n))) n--;
+            int space=text.lastIndexOf(' ',n);
+            if (space>n*.65f) n=space+1;
+            if (n<=0 || n>=text.length()) return;
+            first=text.substring(0,n);
+            second=text.substring(n);
+        }
+    }
+    private final Wrap[] wraps=new Wrap[2*RADIUS+1];
+    private final float[] extensions=new float[2*RADIUS+1];
+    private final Neighbor[] neighbors=new Neighbor[RADIUS*2+1];
     private final RenderEffect haze;
     private final Paint fade=new Paint();
     private Bitmap cached;
@@ -67,6 +108,8 @@ final class PixelArtwork extends View {
             new int[]{0,0x22ffffff,Color.BLACK,Color.BLACK,0x22ffffff,0},
             new float[]{0,.083f,.215f,.785f,.917f,1},Shader.TileMode.CLAMP);
     private final Matrix maskMatrix=new Matrix();
+    private final Shader sungMask=new LinearGradient(-1,0,1,0,Color.WHITE,0x88ffffff,Shader.TileMode.CLAMP);
+    private final Matrix sungMatrix=new Matrix();
     private void mask(Shader shader,float top,float bottom) {
         maskMatrix.setScale(1,Math.max(1,bottom-top));
         maskMatrix.postTranslate(0,top);
@@ -139,7 +182,9 @@ final class PixelArtwork extends View {
         outgoing=null; mix=1; direction=0;
     }
 
+    int draws;
     @Override protected void onDraw(Canvas c) {
+        draws++;
         try {
             if (host.wakeWash || host.shadeWash) {
                 // Never reuse the outgoing track's blur after a sleeping track change.
@@ -152,6 +197,11 @@ final class PixelArtwork extends View {
                 c.drawColor(0xff182438);
                 if (blur.hasDisplayList() && c.isHardwareAccelerated()) c.drawRenderNode(blur);
                 c.drawColor(Color.argb(.27f+.23f*amount,0f,0f,0f));
+                if (host.entry.scene==null && c.isHardwareAccelerated() && foreground.hasDisplayList()) {
+                    if (host.albumSwipe.alpha>0 && cached==host.image && foreground.getWidth()==getWidth()
+                            && foreground.getHeight()==getHeight()) drawForeground(c);
+                    else foreground.discardDisplayList();
+                }
                 return;
             }
             if (!host.visible || host.motion.open<=0) return;
@@ -172,44 +222,72 @@ final class PixelArtwork extends View {
                 else postInvalidateOnAnimation();
             }
             Bitmap art=host.image;
-            if (host.style!=2 && art!=null && !art.isRecycled()) {
-                background(c,art,(int)w,(int)h);
-                if (b-a>28*dp && amount<1 && host.sceneContent>0) {
-                    int save=c.save();
-                    float zoom=ShadeMotion.coverScale(presence,page,touch,host.style==1)-.075f*shadeFade;
-                    if (host.sceneContent<1)
-                        c.saveLayerAlpha(0,a-6*dp,w,b+6*dp,Math.round(255*host.sceneContent));
-                    // Clip the bounce to the stage, away from the date and player.
-                    c.clipRect(0,a-6*dp,w,b+6*dp);
-                    c.translate(0,((1-presence)*24-host.motion.exit*24-page*13)*dp);
-                    c.scale(zoom,zoom,w/2,(a+b)/2);
-                    if (outgoing!=null) cover(c,outgoing,w,a,b,1,-direction*mix);
-                    cover(c,art,w,a,b,mix,direction*(1-mix));
-                    c.restoreToCount(save);
-                }
-            } else if (target || amount>0) {
-                // The session can publish text without a bitmap. Never put white
-                // lyrics directly on bright wallpaper, even during the first frame.
-                c.drawColor(host.style==2 ? 0xbb080e17 : 0xff0d121b);
-            }
-            boolean report=target && amount>.8f && host.sceneContent>.95f && shadeFade<.1f;
-            if (report && (b-a<=54*dp || host.playback==null))
-                host.resolver.frame(host.playback==null ? "no-playback" : "no-space");
-            if (amount>0 && b-a>54*dp && host.playback!=null && host.sceneContent>0) {
-                int saved=c.getSaveCount();
+            boolean album=host.style!=2 && art!=null && !art.isRecycled();
+            if (album) background(c,art,(int)w,(int)h);
+            else if (target || amount>0) c.drawColor(host.style==2 ? 0xbb080e17 : 0xff0d121b);
+            if (host.entry.scene==null && c.isHardwareAccelerated()) {
+                foreground.setPosition(0,0,getWidth(),getHeight());
+                RecordingCanvas content=foreground.beginRecording();
+                try { renderStage(content,w,h,a,b,now,art,album); }
+                finally { foreground.endRecording(); }
+                drawForeground(c);
+            } else renderStage(c,w,h,a,b,now,art,album);
+        } catch(Throwable t) { host.fail(t); }
+    }
+
+    private void drawForeground(Canvas c) {
+        float alpha=host.albumSwipe.alpha;
+        foreground.setAlpha(alpha);
+        foreground.setTranslationY(-18*dp*(1-alpha));
+        c.drawRenderNode(foreground);
+    }
+
+    private void renderStage(Canvas c,float w,float h,float a,float b,long now,Bitmap art,boolean album) {
+        int columnSave=c.getSaveCount();
+        if (host.coverWindow.columnWidth>0 && host.coverWindow.columnWidth<w) {
+            c.save();
+            w=host.coverWindow.columnWidth;
+            c.translate(host.coverWindow.columnLeft,0);
+            c.clipRect(0,0,w,h);
+        }
+        if (album) {
+            if (b-a>28*dp && amount<1 && host.sceneContent>0) {
+                int save=c.save();
+                float zoom=ShadeMotion.coverScale(presence,page,touch,host.style==1)-.075f*shadeFade;
                 if (host.sceneContent<1)
                     c.saveLayerAlpha(0,a-6*dp,w,b+6*dp,Math.round(255*host.sceneContent));
-                if (host.hasWords()) {
-                    boolean drawn=lyrics(c,w,a,b,now);
-                    if (report) host.resolver.frame(drawn ? "drawn" : "no-visible-line");
-                } else if (target) {
-                    if (report) host.resolver.frame(host.resolver.loading() ? "waiting" : "empty");
-                    String message=host.resolver.loading() ? host.text.loading : host.text.empty;
-                    text(c,w,message,(a+b)/2,17*dp,.72f*amount*(1-shadeFade),false,-1,host.align);
-                }
-                c.restoreToCount(saved);
+                // Clip the bounce to the stage, away from the date and player.
+                float overshoot=host.entry.scene==null ? 6*dp : 0;
+                c.clipRect(0,a-overshoot,w,b+overshoot);
+                c.translate(0,((1-presence)*24-host.motion.exit*24-page*13)*dp);
+                c.scale(zoom,zoom,w/2,(a+b)/2);
+                if (outgoing!=null) cover(c,outgoing,w,a,b,1,-direction*mix);
+                cover(c,art,w,a,b,mix,direction*(1-mix));
+                c.restoreToCount(save);
             }
-        } catch(Throwable t) { host.fail(t); }
+        }
+        boolean report=target && amount>.8f && host.sceneContent>.95f && shadeFade<.1f;
+        if (!report || !host.hasWords() || b-a<=54*dp || host.playback==null)
+            host.resolver.resetRendering();
+        if (report && (b-a<=54*dp || host.playback==null))
+            host.resolver.frame(host.playback==null ? "no-playback" : "no-space");
+        if (amount>0 && b-a>54*dp && host.playback!=null && host.sceneContent>0) {
+            int saved=c.save();
+            // Layer bounds alone do not clip text during page/line animations.
+            if (host.entry.scene!=null) c.clipRect(0,a,w,b);
+            if (host.sceneContent<1)
+                c.saveLayerAlpha(0,a-6*dp,w,b+6*dp,Math.round(255*host.sceneContent));
+            if (host.hasWords()) {
+                boolean drawn=lyrics(c,w,a,b,now);
+                if (report) host.resolver.frame(drawn ? "drawn" : "no-visible-line");
+            } else if (target) {
+                if (report) host.resolver.frame(host.resolver.loading() ? "waiting" : "empty");
+                String message=host.resolver.loading() ? host.text.loading : host.text.empty;
+                text(c,w,message,(a+b)/2,17*dp,.72f*amount*(1-shadeFade),false,-1,host.align);
+            }
+            c.restoreToCount(saved);
+        }
+        c.restoreToCount(columnSave);
     }
 
     private void background(Canvas c,Bitmap art,int w,int h) {
@@ -243,11 +321,10 @@ final class PixelArtwork extends View {
     }
 
     private void cover(Canvas c,Bitmap art,float w,float top,float bottom,float opacity,float travel) {
-        float room=bottom-top;
         boolean square=host.style==1;
-        float edge=square ? Math.min(w*.85f,room*.96f) : w;
-        float x=(w-edge)/2;
-        float y=top+(room-edge)*.5f+(square?0:(host.bias-.34f)*room*.23f);
+        CoverWindow window=host.coverWindow;
+        window.fit(w,top,bottom,square,host.coverHeight,host.bias);
+        float edge=window.edge,x=window.left,y=window.top;
         float pad=Math.min(art.getWidth(),art.getHeight())*.5f;
         int dx=art.getWidth()/2,dy=art.getHeight()/2,r=(int)pad;
         source.set(dx-r,dy-r,dx+r,dy+r);
@@ -266,7 +343,7 @@ final class PixelArtwork extends View {
             c.drawBitmap(art,source,box,paint);
         } else {
             // Fade inside the visible area even when the vertical bias crops the bitmap.
-            float start=Math.max(y,top-6*dp),end=Math.min(y+edge,bottom+6*dp);
+            float start=window.start,end=window.end;
             c.clipRect(0,start,w,end);
             c.saveLayer(box,null);
             c.drawBitmap(art,source,box,paint);
@@ -287,6 +364,8 @@ final class PixelArtwork extends View {
             lastLive=live;
         }
         int index=host.resolver.index(ms);
+        if (target && amount>.8f && host.sceneContent>.95f && shadeFade<.1f && !live)
+            host.resolver.rendered(index,playing,now,ms);
         boolean split=host.duet && host.resolver.hasDuet();
         int partner=split ? host.resolver.otherVoice(index,ms) : -1;
         if (partner>=0 && !host.resolver.singing(index,ms)) {
@@ -312,7 +391,8 @@ final class PixelArtwork extends View {
             }
             focus=index;
         }
-        float center=(a+b)/2+((1-page)*40+(1-presence)*30+touch*5)*dp;
+        float center=(a+b)/2+((1-page)*40+(1-presence)*30+touch*5
+                -(host.entry.scene==null?0:24*host.motion.exit))*dp;
         float height=b-a;
         float lineHeight=host.resolver.hasTranslations()?1.95f:1.18f;
         float current=Math.min(host.size*dp,height/lineHeight);
@@ -325,6 +405,22 @@ final class PixelArtwork extends View {
         float font=Math.max(current,other);
         int radius=Math.min(RADIUS,2+(int)Math.ceil((height*.5f+font)/(other*lineHeight+gap)));
         float emphasis=Math.max(Math.min(origin,index),Math.min(Math.max(origin,index),position));
+        // Extra height above and below each center. Interpolate the anchor
+        // as the focus moves, so an incoming double line has room to settle.
+        float extra=0;
+        boolean wrap=height>=font*(lineHeight+1.2f) && spread==0 && !pair;
+        for (int i=index-radius;i<=index+radius;i++) {
+            int slot=Math.floorMod(i,wraps.length);
+            Wrap item=wraps[slot];
+            if (item==null) wraps[slot]=item=new Wrap();
+            item.measure(ink,host.resolver.text(i),font,wrap?w-52*dp:Float.MAX_VALUE);
+            float add=item.second==null ? 0 : font*1.14f;
+            extensions[i-index+radius]=extra+add*.5f;
+            extra+=add;
+        }
+        float anchor=Math.max(0,Math.min(2*radius-.001f,position-index+radius));
+        int near=(int)anchor;
+        float offset=extensions[near]+(extensions[near+1]-extensions[near])*(anchor-near);
         boolean sweeping=false;
         int save=c.saveLayerAlpha(0,a,w,b,(int)(255*amount*(1-shadeFade)));
         for (int i=index-radius;i<=index+radius;i++) {
@@ -334,7 +430,8 @@ final class PixelArtwork extends View {
             String title=host.resolver.text(row);
             if (title.isEmpty()) continue;
             float off=i-position;
-            float y=center+LyricLayout.distance(off,spread,current,other,gap,lineHeight);
+            float y=center+LyricLayout.distance(off,spread,current,other,gap,lineHeight)
+                    +extensions[i-index+radius]-offset;
             // Keep the active font steady as the baseline springs past center.
             float strength=LyricLayout.focus(i-emphasis,spread);
             float size=LyricLayout.size(current,other,strength);
@@ -344,40 +441,65 @@ final class PixelArtwork extends View {
             int align=split ? host.resolver.alignment(row,host.align) : host.align;
             String translation=host.translation ? host.resolver.translation(row) : "";
             float opacity=.31f+.69f*strength;
-            if (y<a-font*1.2f || y>b+font*1.2f) continue;
+            if (y<a-font*1.8f || y>b+font*1.8f) continue;
             if (y>a && y<b) drawn=true;
             y-=translation.isEmpty()?0:size*.39f;
-            boolean soft=strength<.5f && c.isHardwareAccelerated();
-            int slot=i-index+RADIUS;
-            RenderNode rows=neighbors[slot];
+            Wrap wrapped=wraps[Math.floorMod(i,wraps.length)];
+            if (wrap && wrapped.second!=null) {
+                float half=size*.57f;
+                int cut=wrapped.first.length();
+                text(c,w,wrapped.first,y-half,size,opacity,true,Math.min(sung,cut),align);
+                drawLine(c,w,wrapped.second,translation,y+half,size,opacity,
+                        active?Math.max(0,sung-cut):-1,align);
+                continue;
+            }
+            if (strength>=.5f || !c.isHardwareAccelerated()) {
+                drawLine(c,w,title,translation,y,size,opacity,sung,align);
+                continue;
+            }
+            // Keep the same slot when the active index advances. Logical rather
+            // than source indices keep sustained duet replies in distinct slots.
+            int slot=Math.floorMod(i,neighbors.length);
+            Neighbor cache=neighbors[slot];
+            if (cache==null) neighbors[slot]=cache=new Neighbor(haze);
+            RenderNode rows=cache.node;
             int heightPx=(int)(font*2.7f+4);
-            Canvas out=c;
-            if (soft) {
-                if (rows==null) neighbors[slot]=rows=new RenderNode("Lyric row");
+            boolean stable=!active && strength==0;
+            if (!stable || !cache.matches(title,translation,align,font,size,(int)w,heightPx)) {
+                cache.title=null;
                 rows.setPosition(0,0,(int)w,heightPx);
-                rows.setRenderEffect(haze);
-                out=rows.beginRecording();
+                Canvas out=rows.beginRecording();
+                try { drawLine(out,w,title,translation,font,size,opacity,sung,align); }
+                finally { rows.endRecording(); }
+                if (stable) {
+                    cache.title=title;
+                    cache.translation=translation;
+                    cache.align=align;
+                    cache.baseline=font;
+                    cache.size=size;
+                }
             }
-            try {
-                float base=soft ? font : y;
-                text(out,w,title,base,size,opacity,true,sung,align);
-                if (!translation.isEmpty()) text(out,w,translation,base+size*.95f,size*.56f,opacity*.77f,false,-1,align);
-            } finally {
-                if (soft) rows.endRecording();
-            }
-            if (soft) {
-                c.save(); c.translate(0,y-font); c.drawRenderNode(rows); c.restore();
-            }
+            c.save(); c.translate(0,y-font); c.drawRenderNode(rows); c.restore();
         }
         mask(lyricMask,a,b);
         c.drawRect(0,a,w,b,fade);
         c.restoreToCount(save);
         if (!follow.running() && !pairing.running() && playing) {
-            if (sweeping)
-                postInvalidateDelayed(16);
-            else if (!live) postInvalidateDelayed(40);
+            if (sweeping && host.sweep)
+                postInvalidateOnAnimation();
+            else if (sweeping || !live) {
+                long delay=host.resolver.frameDelay(ms,state.getPlaybackSpeed());
+                if (delay==0) postInvalidateOnAnimation();
+                else postInvalidateDelayed(delay);
+            }
         }
         return drawn;
+    }
+
+    private void drawLine(Canvas out,float w,String title,String translation,float base,float size,
+                          float opacity,float sung,int align) {
+        text(out,w,title,base,size,opacity,true,sung,align);
+        if (!translation.isEmpty()) text(out,w,translation,base+size*.95f,size*.56f,opacity*.77f,false,-1,align);
     }
 
     private void text(Canvas c,float w,String label,float cy,float size,float alpha,boolean bold,float fill,int align) {
@@ -385,8 +507,12 @@ final class PixelArtwork extends View {
         ink.setTextSize(size);ink.setColor(Color.WHITE);
         float max=w-52*dp;
         boolean active=fill>=0;
-        String value=active ? label : TextUtils.ellipsize(label,ink,max,TextUtils.TruncateAt.END).toString();
-        float width=ink.measureText(value);
+        String value=label;
+        float width=ink.measureText(label);
+        if (!active && width>max) {
+            value=TextUtils.ellipsize(label,ink,max,TextUtils.TruncateAt.END).toString();
+            width=ink.measureText(value);
+        }
         float x=align==0 ? 26*dp : align==2 ? w-26*dp-width : (w-width)*.5f;
         float advance=width;
         if (active && fill<value.length()) {
@@ -407,7 +533,10 @@ final class PixelArtwork extends View {
         if (host.sweep && active && fill<value.length()) {
             float edge=x+advance;
             float band=Math.max(2,ink.getTextSize()*.19f);
-            ink.setShader(new LinearGradient(edge-band,0,edge+band,0,Color.WHITE,0x88ffffff,Shader.TileMode.CLAMP));
+            sungMatrix.setScale(band,1);
+            sungMatrix.postTranslate(edge,0);
+            sungMask.setLocalMatrix(sungMatrix);
+            ink.setShader(sungMask);
         }
         ink.setAlpha((int)(alpha*255));
         c.drawText(value,x,cy-(ink.ascent()+ink.descent())*.5f,ink);

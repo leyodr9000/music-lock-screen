@@ -15,6 +15,13 @@ final class DockColors {
         return albumPage && artworkEnabled && shadePull<.24f;
     }
 
+    static boolean sceneFace(String name) {
+        return name.equals("com.android.systemui.shared.clocks.view.FlexClockViewGroup")
+                || name.equals("com.android.systemui.shared.clocks.view.FlexClockTextView")
+                || name.equals("com.android.systemui.customization.clocks.view.DigitalClockTextView")
+                || pluginFace(name);
+    }
+
     static boolean pluginFace(String name) {
         return name.startsWith("com.android.systemui.clocks.") &&
                 (name.endsWith("ClockViewGroup") || name.endsWith("ClockSmallViewGroup")

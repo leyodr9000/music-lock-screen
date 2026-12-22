@@ -3,6 +3,7 @@ package com.os4.musiccover.lyrics;
 /** A short display history, never inserted into the song cache or exported as timed lyrics. */
 final class LiveLyrics {
     private final String[] rows=new String[3];
+    private final String[] translations=new String[rows.length];
     private int index=-1;
     private long start;
     private float msPerChar=295;
@@ -10,11 +11,23 @@ final class LiveLyrics {
 
     void clear() {
         java.util.Arrays.fill(rows,null);
+        java.util.Arrays.fill(translations,null);
         index=-1;
         msPerChar=295;
     }
 
-    void update(String line,long position) {
+    void update(String line,long position) { update(line,"",position); }
+
+    String translation(int i) {
+        return text(i).isEmpty() ? "" : translations[i%rows.length];
+    }
+
+    boolean translated() {
+        for (String value:translations) if (value!=null && !value.isBlank()) return true;
+        return false;
+    }
+
+    void update(String line,String sub,long position) {
         if (line==null || line.isBlank()) {
             if (index>=0) clear();
             return;
@@ -23,13 +36,17 @@ final class LiveLyrics {
             long elapsed=position-start;
             String last=text(index);
             if (elapsed< -300 || elapsed>15000) clear();
-            else if (line.equals(last)) return;
+            else if (line.equals(last)) {
+                if (!sub.isBlank()) translations[index%rows.length]=sub;
+                return;
+            }
             else if (elapsed>=850 && elapsed<=7500) {
                 float pace=elapsed/(float)Math.max(1,last.codePointCount(0,last.length()));
                 msPerChar=.7f*msPerChar+.3f*Math.max(120,Math.min(500,pace));
             }
         }
         rows[++index%rows.length]=line;
+        translations[index%rows.length]=sub;
         start=position;
         duration=Math.max(1100,Math.min(6500,Math.round(msPerChar*line.codePointCount(0,line.length()))));
     }

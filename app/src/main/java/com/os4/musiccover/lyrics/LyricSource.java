@@ -192,8 +192,13 @@ public final class LyricSource {
      * is the song from then on (TrackIdentity.accepts).
      */
     static String infoFor(MediaController c) {
-        String session = sessionInfoFor(c);
+        return infoFor(c,null);
+    }
+
+    private static String infoFor(MediaController c,StringBuilder audit) {
+        String session = sessionInfoFor(c,audit);
         if (usable(session)) {
+            if (audit!=null) audit.append("/usable");
             return session;
         }
         // Players that put the lyric itself on the metadata, under the platform's key or one of
@@ -201,14 +206,18 @@ public final class LyricSource {
         // in it: a few of these keys carry a plain text that cannot be followed.
         for (String key : METADATA_LYRIC_KEYS) {
             String body = metaOf(c, key);
+            if (audit!=null && body!=null) audit.append(" ").append(key).append("=")
+                    .append(body.isEmpty()?"empty":placeholder(body)?"placeholder":"present");
             if (body == null || body.isEmpty() || placeholder(body)) {
                 continue;
             }
             if (timedLines(body) < MIN_SESSION_LINES && !body.contains("<tt")
                     && !WORD_TIMED.matcher(body).find()) {
+                if (audit!=null) audit.append("/no-timing");
                 continue;
             }
             try {
+                if (audit!=null) audit.append("/selected");
                 return new org.json.JSONObject().put("rawLyric", body).toString();
             } catch (Throwable ignored) {
             }
@@ -216,26 +225,30 @@ public final class LyricSource {
         return session;
     }
 
-    private static final String[] METADATA_LYRIC_KEYS = {
+    static final String[] METADATA_LYRIC_KEYS = {
             "android.media.metadata.LYRICS", "lyrics", "LYRICS", "lyric", "ttml"
     };
     /** A YRC/QRC line, [start,duration] then (start,duration,0) or <start,duration> words. */
     private static final java.util.regex.Pattern WORD_TIMED =
             java.util.regex.Pattern.compile("(?m)^\\[(?:[0-9]+,[0-9]+|[0-9]+)\\].*[<(][0-9]+,");
 
-    private static String sessionInfoFor(MediaController c) {
+    private static String sessionInfoFor(MediaController c,StringBuilder audit) {
         String info = lyricInfoOf(c);
+        if (audit!=null) audit.append(info==null?"absent":"present");
         if (info == null) {
             return null;
         }
         String theirs = songNameOf(info);
         if (theirs == null || theirs.trim().isEmpty()) {
+            if (audit!=null) audit.append("/no-name");
             return info;
         }
         TrackIdentity id = TrackIdentity.of(c);
         if (id.readings.isEmpty() || id.accepts(theirs)) {
+            if (audit!=null) audit.append(id.readings.isEmpty()?"/unverified":"/matched");
             return info;
         }
+        if (audit!=null) audit.append("/stale");
         Xp.log("[MCLyric] the session's lyricInfo is still \"" + theirs
                 + "\" while the track is " + id.readings + "; not reading it");
         return null;
@@ -493,6 +506,7 @@ public final class LyricSource {
      */
     private static boolean dropPlaceholder(Rows r) {
         if (!placeholderLines(r.lines)) return false;
+        r.drop="placeholder";
         r.why = "instrumental, by its lyric: " + r.why;
         r.lines = java.util.Collections.emptyList();
         r.source = SRC_NONE;
@@ -513,6 +527,7 @@ public final class LyricSource {
         for (LyricLine l : lines) {
             if (l.start != first || l.hasWords()) return false;
         }
+        r.drop="untimed";
         r.why = "no timing on any line: " + r.why;
         r.lines = java.util.Collections.emptyList();
         r.source = SRC_NONE;
@@ -883,11 +898,28 @@ public final class LyricSource {
      * parses a few tens of kilobytes on it.
      */
     static void load(final MediaController c, final Callback cb) {
+        load(c,cb,null);
+    }
+
+    // One audit per lookup. Never include the provider's "why" field (titles, paths and IDs).
+    private static final class Audit {
+        final StringBuilder path=new StringBuilder("info=");
+        long last=System.nanoTime();
+        void step(String name,Rows r) {
+            long now=System.nanoTime();
+            path.append(" ").append(name).append("=").append(r.drop==null ? Integer.toString(r.lines.size()) : r.drop)
+                    .append("@").append((now-last)/1000000L).append("ms");
+            r.drop=null;
+            last=now;
+        }
+    }
+    static void load(final MediaController c, final Callback cb, final java.util.function.Consumer<String> diagnostic) {
         final String pkg = c == null ? "?" : c.getPackageName();
 
         // Not lyricInfoOf: at a track change the field routinely still holds the song before
         // this one, and believing it is what cost five songs their lyrics. See infoFor().
-        final String info = infoFor(c);
+        final Audit audit=diagnostic==null ? null : new Audit();
+        final String info = infoFor(c,audit==null?null:audit.path);
         final String dir = dirFor(c);
         // An id is only worth having when there is a directory it belongs to; without one it
         // cannot be looked up anywhere, and pretending otherwise is how a lookup lands in the
@@ -903,7 +935,10 @@ public final class LyricSource {
         final MediaController controller = c;
         // Read once: a switch flipped mid-lookup starts a lookup of its own (LockLyrics.setOnline).
         final boolean online = Settings.LYRIC_ONLINE.on();
+        if (audit!=null) audit.path.append(" catalogId=").append(id!=null).append(" query=").append(q!=null)
+                .append(" network=").append(online);
         if (info == null && id == null && q == null && ctx == null) {
+            if (audit!=null) diagnostic.accept(audit.path+" no-input");
             Xp.log("[MCLyric] " + pkg + " publishes neither lyricInfo, a song id, nor a name");
             onMain(cb, java.util.Collections.<LyricLine>emptyList(),
                     "nothing to read from " + pkg, SRC_NONE);
@@ -922,6 +957,7 @@ public final class LyricSource {
                 if (files) {
                     local(ctx, controller, r);
                     dropUntimed(r);
+                    if (audit!=null) audit.step("file",r);
                 }
                 // The sources after it, best first, each one asked only because the one before
                 // it came up empty. Every step falls through rather than stopping, which is the
@@ -934,11 +970,13 @@ public final class LyricSource {
                     lyricon(controller,r);
                     dropPlaceholder(r);
                     dropUntimed(r);
+                    if (audit!=null) audit.step("lyricon",r);
                 }
                 if (r.lines.isEmpty() && info != null) {
                     session(info, r);
                     dropPlaceholder(r);
                     dropUntimed(r);
+                    if (audit!=null) audit.step("session",r);
                 }
                 // The bridge, when the session had nothing. Same standing as the session's own
                 // payload and for the same reason - both are the player's lyric, handed over by
@@ -947,9 +985,11 @@ public final class LyricSource {
                     lyricon(controller, r);
                     dropPlaceholder(r);
                     dropUntimed(r);
+                    if (audit!=null) audit.step("lyricon",r);
                 }
                 // The other bridge, after the Lyricon one: same standing, same memory-read cost.
-                if (r.lines.isEmpty()) {
+                boolean triedSuper=r.lines.isEmpty();
+                if (triedSuper) {
                     superlyric(controller, r);
                 }
                 // A placeholder from either of those two says only that whoever filled it had no
@@ -962,13 +1002,16 @@ public final class LyricSource {
                     dropPlaceholder(r);
                     dropUntimed(r);
                 }
-                if (r.lines.isEmpty() && online && (id != null || q != null)) {
-                    race(gen, pkg, ctx, id, dir, q, r);
+                if (audit!=null && triedSuper) audit.step("super",r);
+                boolean catalog=r.lines.isEmpty() && online && (id!=null || q!=null);
+                if (catalog) {
+                    race(gen, pkg, ctx, id, dir, q, r, audit, apple && audit!=null ? cb : null);
                 }
                 // A catalogue that places the song and answers that it is instrumental has
                 // answered: the song has no words, and the next catalogue is not asked for some.
                 boolean instrumental = dropPlaceholder(r);
                 dropUntimed(r);
+                if (audit!=null && catalog) audit.step("catalog",r);
                 // The other two catalogues, in order, and only for a song the first three could
                 // not place. Sequential rather than raced: this is the slow path by definition,
                 // nothing above it is still running by the time it starts, and a song that
@@ -978,19 +1021,22 @@ public final class LyricSource {
                     web(pkg, q, r);
                     instrumental = dropPlaceholder(r);
                     dropUntimed(r);
+                    if (audit!=null) audit.step("web",r);
                 }
                 // The file, for a streaming player, when nothing else had the song - and not
                 // when a catalogue placed it and said it has no words.
                 if (r.lines.isEmpty() && !files && !instrumental) {
                     local(ctx, controller, r);
                     dropUntimed(r);
+                    if (audit!=null) audit.step("file",r);
                 }
+                if (audit!=null) diagnostic.accept(audit.path.toString());
                 // A translation left on the line itself by its tag writer (#95) is hung on the
                 // line before anything reads it: borrow() must see it and not go and fetch a
                 // second one, and the layout must draw it as a translation.
                 r.lines = LyricParse.splitInlineTranslations(r.lines);
                 Xp.log("[MCLyric] " + pkg + " -> " + r.why);
-                onMain(cb, r.lines, r.why, r.source);
+                if (!r.delivered) onMain(cb, r.lines, r.why, r.source);
                 // Extra to the answer already sent, so nothing in it is worth a thread - and an
                 // uncaught throw on this one takes SystemUI with it.
                 if (!online) return;
@@ -1239,6 +1285,8 @@ public final class LyricSource {
 
     /** Lines and the one-line account of where they came from, filled in by one source. */
     private static final class Rows {
+        String drop;
+        boolean delivered;
         List<LyricLine> lines = java.util.Collections.emptyList();
         String why = "nothing to read";
         int source = SRC_NONE;
@@ -1268,7 +1316,7 @@ public final class LyricSource {
      */
     private static void race(final int gen, final String pkg, final android.content.Context ctx,
                              final String id, final String dir,
-                             final NcmLyrics.Query q, Rows out) {
+                             final NcmLyrics.Query q, Rows out, Audit audit, Callback provisional) {
         final Rows db = new Rows();
         final Rows ncm = new Rows();
         final Rows hub = new Rows();
@@ -1316,13 +1364,13 @@ public final class LyricSource {
                 }
             }, () -> done.offer(2));
         }
+        if (audit!=null) audit.path.append(" race=").append(pending);
         boolean haveNcm = false;
-        long deadline = android.os.SystemClock.uptimeMillis() + RACE_BUDGET_MS;
+        boolean preview=false;
+        long hardDeadline=android.os.SystemClock.uptimeMillis()+RACE_BUDGET_MS;
+        long deadline=hardDeadline;
         while (pending > 0) {
-            long left = deadline - android.os.SystemClock.uptimeMillis();
-            if (left <= 0) {
-                break;
-            }
+            long left = Math.max(0,deadline - android.os.SystemClock.uptimeMillis());
             Integer tag;
             try {
                 tag = done.poll(left, TimeUnit.MILLISECONDS);
@@ -1331,9 +1379,31 @@ public final class LyricSource {
                 break;
             }
             if (tag == null) {
+                // Apple: keep the original time to first line, then let the already running
+                // ID lookups upgrade a title search. Never issue a second network request.
+                if (provisional!=null && haveNcm && !preview && !superseded(gen)) {
+                    preview=true;
+                    Rows candidate=new Rows();
+                    candidate.lines=ncm.lines;
+                    if (!dropPlaceholder(candidate) && !dropUntimed(candidate)) {
+                        onMain(provisional,LyricParse.splitInlineTranslations(ncm.lines),ncm.why,ncm.source);
+                        ncm.delivered=true;
+                        audit.path.append(" provisional=search");
+                    }
+                    deadline=Math.min(hardDeadline,android.os.SystemClock.uptimeMillis()+1800L);
+                    continue;
+                }
                 break;
             }
             pending--;
+            if (audit!=null) audit.step(tag==1?"AMLL":tag==3?"TTML":"primary",tag==1?db:tag==3?hub:ncm);
+            if (provisional!=null && tag!=2) {
+                Rows exact=tag==1 ? db : hub;
+                if (dropPlaceholder(exact) || dropUntimed(exact)) {
+                    audit.path.append(" rejected-id=").append(exact.drop);
+                    continue;
+                }
+            }
             if (tag == 1 && !db.lines.isEmpty()) {
                 out.lines = db.lines;
                 out.why = join(out.why, db.why);
@@ -1355,7 +1425,9 @@ public final class LyricSource {
                 }
             }
         }
+        if (audit!=null && pending>0) audit.path.append(" unfinished=").append(pending);
         if (haveNcm) {
+            out.delivered=ncm.delivered;
             out.lines = ncm.lines;
             out.why = join(out.why, ncm.why);
             out.source = ncm.source;
@@ -1383,6 +1455,7 @@ public final class LyricSource {
             if (text == null && raw == null && doc == null) {
                 // The field is there and empty, which is what a provider module publishes while
                 // it is still fetching - MeiLoX writes {"lyric":"","noLyric":true}.
+                r.drop="empty";
                 r.why = "the session's lyricInfo is empty";
                 return;
             }
@@ -1391,6 +1464,7 @@ public final class LyricSource {
             // text, which the parsed rows keep but the account of them does not. Falls through
             // to the catalogues, which is where this song's lyric actually is.
             if (doc == null && placeholder(raw != null ? raw : text)) {
+                r.drop="placeholder";
                 r.why = "the session's lyricInfo says there are no lyrics";
                 return;
             }
@@ -1434,6 +1508,7 @@ public final class LyricSource {
                 used = "rawLyric";
             }
             if (r.lines.isEmpty()) {
+                r.drop="unparsed";
                 r.why = "lyricInfo parsed to nothing";
                 return;
             }
@@ -1444,6 +1519,7 @@ public final class LyricSource {
             // routes have never been asked about, and they are where its lyric actually is.
             if (r.lines.size() < MIN_SESSION_LINES) {
                 r.lines = java.util.Collections.emptyList();
+                r.drop="single-line";
                 r.why = "the session is publishing one line, not a lyric";
                 return;
             }
@@ -1451,6 +1527,7 @@ public final class LyricSource {
             r.why = r.lines.size() + " lines from the session's own lyricInfo (" + used
                     + (tr != null ? " + translation" : "") + ")";
         } catch (Throwable t) {
+            r.drop="error";
             Xp.w("[MCLyric] lyricInfo parse failed: " + t);
             r.lines = java.util.Collections.emptyList();
             r.why = "lyricInfo parse error";
@@ -1477,6 +1554,7 @@ public final class LyricSource {
             r.source = SRC_LYRICON;
             r.why = lines.size() + " lines from the Lyricon bridge";
         } catch (Throwable t) {
+            r.drop="error";
             Xp.w("[MCLyric] the Lyricon bridge failed: " + t);
             r.why = join(before, "Lyricon error");
         }
@@ -1503,6 +1581,7 @@ public final class LyricSource {
             r.source = SRC_SUPERLYRIC;
             r.why = lines.size() + " lines from the SuperLyric server";
         } catch (Throwable t) {
+            r.drop="error";
             Xp.w("[MCLyric] the SuperLyric server failed: " + t);
             r.why = join(before, "SuperLyric error");
         }
@@ -1530,6 +1609,7 @@ public final class LyricSource {
             r.source = SRC_LOCAL;
             r.why = lines.size() + " lines from " + f.how;
         } catch (Throwable t) {
+            r.drop="error";
             Xp.w("[MCLyric] local lyric failed: " + t);
         }
     }
@@ -1562,6 +1642,7 @@ public final class LyricSource {
                     : r.lines.size() + " lines from " + dir;
             if (!r.lines.isEmpty()) r.source = SRC_DATABASE;
         } catch (Throwable t) {
+            r.drop="error";
             Xp.w("[MCLyric] database lookup failed: " + t);
             r.why = join(before, "database error");
         }
@@ -1580,6 +1661,7 @@ public final class LyricSource {
                     : r.lines.size() + " lines from the TTML Hub";
             if (!r.lines.isEmpty()) r.source = SRC_HUB;
         } catch (Throwable t) {
+            r.drop="error";
             Xp.w("[MCLyric] TTML Hub lookup failed: " + t);
             r.why = "TTML Hub error";
         }
@@ -1600,6 +1682,7 @@ public final class LyricSource {
             }
             take(f, r, before);
         } catch (Throwable t) {
+            r.drop="error";
             Xp.w("[MCLyric] the by-name lookup failed: " + t);
             r.why = join(before, "by-name error");
         }
@@ -1616,6 +1699,7 @@ public final class LyricSource {
             }
             take(f, r, before);
         } catch (Throwable t) {
+            r.drop="error";
             Xp.w("[MCLyric] the second net failed: " + t);
             r.why = join(before, "second net error");
         }

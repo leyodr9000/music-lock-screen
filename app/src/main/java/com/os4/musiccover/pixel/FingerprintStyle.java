@@ -4,6 +4,14 @@ package com.os4.musiccover.pixel;
 final class FingerprintStyle {
     private FingerprintStyle() {}
 
+    // A Scene holder can animate the pair as a unit. Elevation by itself has no effect
+    // on either layer's appearance. Keep independent scale and nonuniform changes protected.
+    static boolean customScale(boolean scene,float bx,float by,float fx,float fy) {
+        if (scene && bx>0 && Math.abs(bx-by)<.001f && Math.abs(bx-fx)<.001f && Math.abs(by-fy)<.001f)
+            return false;
+        return Math.abs(bx-1)>.01f || Math.abs(by-1)>.01f || Math.abs(fx-1)>.01f || Math.abs(fy-1)>.01f;
+    }
+
     static String classify(int backgroundAlpha,int iconAlpha,boolean transformed,boolean resized,
                            boolean ready,boolean nativeDrawables) {
         if (backgroundAlpha!=255 || iconAlpha!=255) return "alpha";

@@ -1,6 +1,63 @@
 package com.os4.musiccover.pixel;
 
+import com.os4.musiccover.PlayerPlacement;
+
 final class DockGeometry {
+    // One envelope for both touch targets (60dp notification / 58dp mini).
+    // Keep the resting slot independent of the reveal animation and of the
+    // media card it constrains, so neither can push the other back next frame.
+    static final class PillSlot {
+        final PlayerPlacement range=new PlayerPlacement();
+        float center, maxCenter;
+        int cardLimit;
+        int touchBottom=Integer.MAX_VALUE;
+        boolean above;
+
+        // Mandatory gestures own new touches, not the pixels behind them.
+        // Keep 48dp of the smaller pill hittable above that band. Its top
+        // is 1dp inside the 60dp slot and its hit shape starts another 2dp in.
+        int bottomInset(int height,float dp,int navigation,int gestures) {
+            touchBottom=height-Math.max(navigation,gestures);
+            int allowance=(int)Math.floor((60-1-2-48)*dp);
+            return Math.max(navigation,gestures-allowance);
+        }
+
+        boolean acceptsDown(float rootY) {
+            return rootY<touchBottom;
+        }
+
+        void measure(int width,int height,float dp,float preferred,int inset,
+                     int left,int top,int right,int bottom) {
+            measure(width,height,dp,preferred,inset,left,top,right,bottom,0,-1);
+        }
+
+        void measure(int width,int height,float dp,float preferred,int inset,
+                     int left,int top,int right,int bottom,int minTop,int margin) {
+            float half=Math.round(60*dp)*.5f;
+            int gap=Math.round(12*dp);
+            float lowest=height-inset-half;
+            center=Math.min(preferred,lowest);
+            float reach=110*dp+gap;
+            boolean overlaps=right>left && right>width*.5f-reach && left<width*.5f+reach
+                    && top>0 && top<height && bottom>top;
+            if (overlaps) {
+                float upper=top-gap-half, lower=bottom+gap+half;
+                if (lower>lowest) center=Math.min(center,upper);
+                else if (center>upper) center=Math.max(center,lower);
+            }
+            range.measurePill(width,height,dp,overlaps?top:0,overlaps?bottom:0,
+                    inset,minTop,Math.round(center-half));
+            if (margin>=0) center=range.top(margin)+half;
+            above=overlaps && center<top;
+            maxCenter=above ? Math.min(lowest,top-gap-half) : lowest;
+            cardLimit=(int)Math.floor(center-half-10*dp);
+        }
+
+        float y(int viewHeight,float lift) {
+            return Math.min(maxCenter,center+lift)-viewHeight*.5f;
+        }
+    }
+
     static boolean showCover(int previous,int selected,int lastChoice,int choice) {
         return previous>=0 && (selected==0 || selected==1) && (previous!=selected || lastChoice!=choice);
     }

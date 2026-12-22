@@ -4,16 +4,34 @@ package com.os4.musiccover.pixel;
 final class TrackLabels {
     static final TrackLabels EMPTY=new TrackLabels("","",null);
     final String title,artist,combined;
+    final String card;
+    private final String externalLine;
+    final String liveTranslation;
 
     private TrackLabels(String title,String artist,String combined) {
         this.title=title;
         this.artist=artist;
         this.combined=combined;
+        card=title;
+        externalLine=null;
+        liveTranslation="";
     }
+
+    TrackLabels(com.os4.musiccover.lyrics.NeriMetadata neri) {
+        title=neri.song;
+        artist=neri.artist;
+        card=neri.card;
+        externalLine=neri.line;
+        liveTranslation=neri.translation;
+        combined=null;
+    }
+
+    boolean matchesTitle(String label) { return title.equals(label) || card.equals(label); }
 
     // Only the combined artist form identifies NetEase's Bluetooth lyric channel.
     // The same display name on a normal card is never a lyric.
     String liveLine(String rawTitle,String rawArtist) {
+        if (externalLine!=null) return card.equals(rawTitle) ? externalLine : null;
         if (combined==null || !combined.equals(rawArtist) || rawTitle==null) return null;
         String line=rawTitle.strip();
         if (line.isEmpty() || line.length()>512 || line.equals(title.strip()) || line.equals(combined)

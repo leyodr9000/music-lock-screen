@@ -13,6 +13,7 @@ final class SceneLayer {
     private final Constructor<?> newState, newPath, newOutline;
     private final Method layer, read, write, translate, setShape, setClip;
     private final Object unit;
+    private Method setAlpha;
 
     private static Method method(Class<?> type,String name,Class<?>... parameters) throws Exception {
         Method m=type.getDeclaredMethod(name,parameters);
@@ -36,6 +37,8 @@ final class SceneLayer {
         write=method(state,"setFloatValue",float.class);
         Class<?> scope=loader.loadClass(GRAPHICS+"ReusableGraphicsLayerScope");
         translate=method(scope,"setTranslationY",float.class);
+        try { setAlpha=method(scope,"setAlpha",float.class); }
+        catch (NoSuchMethodException ignored) {}
         shape=loader.loadClass(GRAPHICS+"Shape");
         setShape=method(scope,"setShape",shape);
         setClip=method(scope,"setClip",boolean.class);
@@ -50,7 +53,14 @@ final class SceneLayer {
         private final Object revision, block;
         private int generation, requested, width, height, x, y, radius;
         private Object mask;
-        int applied, anchor;
+        final SceneLayout.Anchor anchor=new SceneLayout.Anchor();
+        int applied, opacity=255;
+        void fade(int alpha) {
+            if (failed || setAlpha==null || opacity==alpha) return;
+            opacity=alpha;
+            try { write.invoke(revision,(float)++generation); }
+            catch (Throwable ignored) { opacity=255; }
+        }
         boolean ready, failed;
 
         Binding() throws Exception {
@@ -72,6 +82,7 @@ final class SceneLayer {
             try {
                 read.invoke(revision);
                 if (failed) {
+                    if (setAlpha!=null) setAlpha.invoke(scope,1f);
                     translate.invoke(scope,0f);
                     setClip.invoke(scope,false);
                     applied=0;
@@ -82,11 +93,16 @@ final class SceneLayer {
                     setClip.invoke(scope,true);
                 } else setClip.invoke(scope,false);
                 translate.invoke(scope,(float)requested);
+                if (setAlpha!=null) setAlpha.invoke(scope,opacity/255f);
                 applied=requested;
                 ready=true;
             } catch (Throwable t) {
                 failed=true;
-                try { translate.invoke(scope,0f); setClip.invoke(scope,false); } catch (Throwable ignored) {}
+                try {
+                    translate.invoke(scope,0f);
+                    setClip.invoke(scope,false);
+                    if (setAlpha!=null) setAlpha.invoke(scope,1f);
+                } catch (Throwable ignored) {}
                 applied=0;
             }
         }
@@ -123,6 +139,6 @@ final class SceneLayer {
                 try { write.invoke(revision,(float)++generation); } catch (Throwable ignored) {}
             }
         }
-        void reset() { move(0,0,0,0,0,0); }
+        void reset() { fade(255); move(0,0,0,0,0,0); }
     }
 }

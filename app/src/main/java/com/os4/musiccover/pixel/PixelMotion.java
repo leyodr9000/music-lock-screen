@@ -116,12 +116,14 @@ final class PixelMotion {
 
     void observe(MotionEvent e) {
         int action=e.getActionMasked();
-        if (host.entry.scene==null && !host.wallpaper) {
+        if (!host.wallpaper) {
             if (action==MotionEvent.ACTION_DOWN) {
                 downExit=exit;
                 returnToLock.cancel();
                 downY=e.getY(); downX=e.getX();
-                lifting=downY>host.stageTop && downY<host.root.getHeight()-80*host.backdrop.dp;
+                float inset=(host.entry.scene==null ? 80 : 20)*host.backdrop.dp;
+                lifting=downY>host.stageTop && downY<host.root.getHeight()-inset
+                        && (host.entry.scene==null || !host.dock.rowsOpen());
             } else if (lifting && action==MotionEvent.ACTION_MOVE && e.getPointerCount()==1) {
                 float distance=downY-e.getY();
                 if (Math.abs(distance)>Math.abs(e.getX()-downX)) {

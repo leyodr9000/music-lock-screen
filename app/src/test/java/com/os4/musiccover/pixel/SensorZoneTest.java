@@ -4,6 +4,17 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SensorZoneTest {
+    @Test public void hiddenAndIconOnlyCanReturnTitleWidthWithoutChangingHitTarget() {
+        int full=SensorZone.labelPadding(8,120,2370,845,60,630,2412,2592,3.75f,0);
+        assertTrue(full>8);
+        assertEquals(8,SensorZone.labelPadding(8,120,2370,845,60,630,2412,2592,3.75f,1));
+        int icon=SensorZone.labelPadding(8,120,2470,845,60,630,2412,2592,3.75f,1);
+        assertTrue(icon>8 && icon<full);
+        assertEquals(8,SensorZone.labelPadding(8,120,2470,845,60,630,2412,2592,3.75f,2));
+        SensorZone zone=new SensorZone();
+        zone.set(720,2502,105,60,2070,1380,2760);
+        assertTrue(zone.hit(720,2415));
+    }
     @Test public void viewProtectsSensorAndPaddingButNotButtonsOrCardCorners() {
         SensorZone zone=new SensorZone();
         zone.set(600,2036,94,52,1700,1148,2298);

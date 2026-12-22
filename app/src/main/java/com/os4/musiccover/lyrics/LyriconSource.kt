@@ -141,21 +141,25 @@ object LyriconSource {
                 override fun onConnected(subscriber: LyriconSubscriber) {
                     sState = "connected"
                     PixelLyrics.note("bridge connected")
+                    PixelLyrics.checkBridgeLater()
                 }
 
                 override fun onReconnected(subscriber: LyriconSubscriber) {
                     sState = "reconnected"
                     PixelLyrics.note("bridge reconnected")
+                    PixelLyrics.checkBridgeLater()
                 }
 
                 override fun onDisconnected(subscriber: LyriconSubscriber) {
                     sState = "disconnected"
                     PixelLyrics.note("bridge disconnected")
+                    PixelLyrics.checkBridgeLater()
                 }
 
                 override fun onConnectTimeout(subscriber: LyriconSubscriber) {
                     sState = "no service"
                     PixelLyrics.note("bridge no service")
+                    PixelLyrics.checkBridgeLater()
                 }
             })
             subscriber.subscribeActivePlayer(Listener)
@@ -218,9 +222,34 @@ object LyriconSource {
      * Every method is wrapped, because these arrive on whichever thread the bridge likes and an
      * exception here is an exception in SystemUI.
      */
+    @Volatile private var lastSongAt = 0L
+    @Volatile private var lastTextAt = 0L
+    @Volatile private var lastPositionAt = 0L
+    @Volatile private var positions = 0L
+    @Volatile private var lastTextOwner: String? = null
+    @Volatile private var lastSongOwner: String? = null
+    @Volatile private var providers = 0
+    @Volatile private var seeks = 0
+    @Volatile private var emptyTexts = 0
+    @Volatile private var playing: Boolean? = null
+    @Volatile private var translations: Boolean? = null
+    @Volatile private var roma: Boolean? = null
+
+    @JvmStatic
+    fun signals(): String {
+        val now = android.os.SystemClock.elapsedRealtime()
+        fun age(t: Long) = if (t == 0L) "-" else "${now-t}ms"
+        return "Lyricon providers=$providers songOwner=$lastSongOwner songAge=${age(lastSongAt)} " +
+            "textOwner=$lastTextOwner textAge=${age(lastTextAt)} emptyTexts=$emptyTexts " +
+            "playing=$playing positions=$positions positionAge=${age(lastPositionAt)} seeks=$seeks " +
+            "translation=$translations roma=$roma error=${sError!=null}"
+    }
+
     private object Listener : ActivePlayerListener {
         override fun onSongChanged(song: Song?) {
             try {
+                lastSongAt = android.os.SystemClock.elapsedRealtime()
+                lastSongOwner = LyricTrace.player(sPlayer)
                 val changed = synchronized(sSongLock) {
                     val changed = song != sSong
                     sSong = song
@@ -244,6 +273,8 @@ object LyriconSource {
                     it.providerPackageName + " -> " + it.playerPackageName
                 }
                 val player = providerInfo?.playerPackageName
+                providers++
+                PixelLyrics.checkBridgeLater()
                 PixelLyrics.note("provider ${LyricTrace.player(sPlayer)} -> ${LyricTrace.player(player)}")
                 synchronized(sSongLock) {
                     if (player != sPlayer) {
@@ -260,42 +291,50 @@ object LyriconSource {
 
         override fun onReceiveText(text: String?) {
             if (!text.isNullOrBlank()) {
+                lastTextAt = android.os.SystemClock.elapsedRealtime()
+                lastTextOwner = LyricTrace.player(sPlayer)
                 val count = synchronized(sSongLock) { ++textEvents }
                 if (count == 1 || count % 20 == 0) PixelLyrics.note("text count=$count owner=${LyricTrace.player(sPlayer)}")
-            }
+            } else emptyTexts++
         }
 
-        override fun onPlaybackStateChanged(isPlaying: Boolean) = Unit
-
-        override fun onPositionChanged(position: Long) = Unit
-
-        override fun onSeekTo(position: Long) = Unit
-
-        override fun onDisplayTranslationChanged(isDisplayTranslation: Boolean) = Unit
-
-        override fun onDisplayRomaChanged(isDisplayRoma: Boolean) = Unit
+        override fun onPlaybackStateChanged(isPlaying: Boolean) {
+            if (playing!=isPlaying) PixelLyrics.note("provider playback=$isPlaying")
+            playing=isPlaying
+        }
+        override fun onPositionChanged(position: Long) {
+            positions++
+            lastPositionAt=android.os.SystemClock.elapsedRealtime()
+        }
+        override fun onSeekTo(position: Long) { seeks++ }
+        override fun onDisplayTranslationChanged(isDisplayTranslation: Boolean) { translations=isDisplayTranslation }
+        override fun onDisplayRomaChanged(isDisplayRoma: Boolean) { roma=isDisplayRoma }
     }
 
-    /**
-     * The song the bridge is holding, as rows this renderer can draw - or null.
-     *
-     * Null for every reason there is: nothing connected, nothing published, a song with no
-     * lyric, or a song that is not the one being asked about. That last one is the reason this
-     * takes a title at all. The bridge publishes whatever the active player is playing, on its
-     * own schedule, and a lookup here happens during a track change - so the song in hand is the
-     * previous one as often as not, and taking it would put the last song's words on this
-     * song's screen for as long as it played. Compared the way the session's own payload is
-     * compared, by containment either way, because a title carries decorations the bridge's copy
-     * need not repeat.
-     *
-     * The title has to agree; the artist only must not disagree. Either one used to be enough,
-     * and in a playlist of one singer the artist always agrees - so "轨迹" took the "周大侠"
-     * the bridge was still holding, and the per-track cache kept it for every later play.
-     *
-     * When the song in hand is not this one but the active provider is reading this player, the
-     * right one is on its way, so this waits for it - briefly, on the lookup's worker - rather
-     * than handing the track to the catalogues, which is where the bridge's copy would be lost.
-     */
+    @JvmStatic
+    fun serviceMissing(): Boolean = (sState == "no service" || sState == "disconnected") && sSubscriber != null
+
+    @JvmStatic
+    fun retryService() {
+        val subscriber = sSubscriber ?: return
+        if (!serviceMissing()) return
+        try {
+            // register() is a no-op if the SDK connected since the timeout.
+            // Do not unregister a working listener or create a second one.
+            sState = "retrying"
+            subscriber.register()
+        } catch (t: Throwable) {
+            sState = "no service"
+            PixelLyrics.note("register-error ${t.javaClass.simpleName}")
+            PixelLyrics.checkBridgeLater()
+        }
+    }
+
+    @JvmStatic
+    fun needsRefresh(player: String): Boolean =
+        (sState == "connected" || sState == "reconnected") &&
+            (wrongPlayer(player) || (sPlayer == null && sSong == null && textEvents == 0))
+
     @JvmStatic
     fun wrongPlayer(player: String): Boolean =
         (sState == "connected" || sState == "reconnected") && !sPlayer.isNullOrBlank() && player != sPlayer
@@ -304,11 +343,14 @@ object LyriconSource {
     @JvmStatic
     fun refreshSubscription(player: String) {
         val subscriber = sSubscriber ?: return
-        if (!wrongPlayer(player)) return
+        if (!needsRefresh(player)) return
         try {
             subscriber.unregister()
+            sState = "retrying"
             subscriber.register()
         } catch (t: Throwable) {
+            sState = "disconnected"
+            PixelLyrics.checkBridgeLater()
             PixelLyrics.note("refresh-error ${t.javaClass.simpleName}")
         }
     }
@@ -342,6 +384,26 @@ object LyriconSource {
     fun acceptsPlayer(player: String?, owner: String?): Boolean =
         if (owner.isNullOrBlank()) player != "com.apple.android.music" else player == owner
 
+    /**
+     * The song the bridge is holding, as rows this renderer can draw - or null.
+     *
+     * Null for every reason there is: nothing connected, nothing published, a song with no
+     * lyric, or a song that is not the one being asked about. That last one is the reason this
+     * takes a title at all. The bridge publishes whatever the active player is playing, on its
+     * own schedule, and a lookup here happens during a track change - so the song in hand is the
+     * previous one as often as not, and taking it would put the last song's words on this
+     * song's screen for as long as it played. Compared the way the session's own payload is
+     * compared, by containment either way, because a title carries decorations the bridge's copy
+     * need not repeat.
+     *
+     * The title has to agree; the artist only must not disagree. Either one used to be enough,
+     * and in a playlist of one singer the artist always agrees - so "轨迹" took the "周大侠"
+     * the bridge was still holding, and the per-track cache kept it for every later play.
+     *
+     * When the song in hand is not this one but the active provider is reading this player, the
+     * right one is on its way, so this waits for it - briefly, on the lookup's worker - rather
+     * than handing the track to the catalogues, which is where the bridge's copy would be lost.
+     */
     @JvmStatic
     fun linesFor(track: TrackIdentity, player: String?): List<LyricLine>? {
         var song = synchronized(sSongLock) {

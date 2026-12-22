@@ -23,6 +23,7 @@ final class RelockProbe extends BroadcastReceiver {
     private final Runnable check=this::sample;
     private final Runnable measure=this::measureLayout;
     private int layoutKey=-1;
+    private int mediaTop,stageTop,stageBottom;
     private KeyguardManager keyguard;
     private PowerManager power;
     private boolean registered;
@@ -48,8 +49,15 @@ final class RelockProbe extends BroadcastReceiver {
             boolean stable=show && !host.dock.movingRows()
                     && (host.wallpaper ? host.motion.open==0 : host.motion.open==1);
             int key=stable ? (host.wallpaper?1:host.words()?2:3)+(host.dock.rowsOpen()?4:0)
-                    +(entry.scene.canMove()?8:0)+(host.sceneLayout.travel>0?16:0)+host.style*32 : -1;
-            if (key==layoutKey) return;
+                    +(host.compact() && host.dock.miniRowsOpen()?256:0)
+                    +(entry.scene.canMove()?8:0)+(host.sceneLayout.travel>0?16:0)+host.style*32
+                    +(host.footerInset>=0?512:0) : -1;
+            // Smartspace can resize without changing the page or dock mode.
+            if (key==layoutKey && (!stable || mediaTop==host.sceneBounds.top
+                    && stageTop==host.stageTop && stageBottom==host.stageBottom)) return;
+            mediaTop=host.sceneBounds.top;
+            stageTop=host.stageTop;
+            stageBottom=host.stageBottom;
             layoutKey=key;
             main.removeCallbacks(measure);
             if (key!=-1) main.postDelayed(measure,300);
@@ -60,15 +68,24 @@ final class RelockProbe extends BroadcastReceiver {
         try {
             PixelHost host=entry.host;
             if (layoutKey==-1 || host==null || host.closed || !host.visible || host.dock.movingRows()) return;
-            String page=host.wallpaper ? "collapsed" : host.words() ? "lyrics" : host.style==1 ? "square" : "full";
+            String page=host.compact() ? "mini" : host.wallpaper ? "collapsed" : host.words() ? "lyrics" : host.style==1 ? "square" : "full";
             android.graphics.Rect button=new android.graphics.Rect();
             String toggle=host.coverSwitch.isShown() && host.coverSwitch.getGlobalVisibleRect(button)
                     ? button.toShortString() : "hidden";
-            int goal=host.wallpaper || host.dock.rowsOpen() ? 0 : host.sceneLayout.travel;
+            android.graphics.Rect miniRect=new android.graphics.Rect();
+            String mini=host.mini.isShown() && host.mini.getAlpha()>.01f && host.mini.getGlobalVisibleRect(miniRect)
+                    ? miniRect.toShortString() : "hidden";
+            int goal=host.compact() ? host.root.getHeight()
+                    : host.wallpaper || host.dock.rowsOpen() ? 0 : host.sceneLayout.travel;
             trace.layout(SystemClock.elapsedRealtime(),page+" rows="+host.dock.rowsOpen()+" "
                     +entry.scene.geometry(host.sceneBounds,goal)+" fp="+host.sceneSensor.toShortString()
                     +" stage="+(host.wallpaper ? "off" : host.stageTop+".."+host.stageBottom)
-                    +" artAlpha="+Math.round(host.sceneContent*100)+" switch="+toggle+" pill="+host.dock.pillBounds()
+                    +" freeFooterInset="+host.footerInset+" coverHeight="+host.coverHeight+" bias="+host.bias
+                    +" artAlpha="+(host.wallpaper?0:Math.round(host.sceneContent*100))+" switch="+toggle
+                    +" notifyPill="+host.dock.pillBounds()+" mini="+mini+host.dock.rowStatus()
+                    +" fpOverlap="+Math.max(0,Math.min(host.sceneSensor.bottom,host.sceneBounds.bottom+entry.scene.applied())
+                        -Math.max(host.sceneSensor.top,host.sceneBounds.top+entry.scene.applied()))
+                    +(entry.colors==null?"":" "+entry.colors.status())
                     +" root="+host.root.getWidth()+"x"+host.root.getHeight()+" density="+host.backdrop.dp);
         } catch (Throwable t) { event("layout-probe-failed"); }
     }
@@ -87,6 +104,7 @@ final class RelockProbe extends BroadcastReceiver {
             }
             main.removeCallbacks(measure);
             layoutKey=-1;
+            cancelled.clear();
             entry.wakeFade.clear();
             event("host-start#"+(++hostId));
             if (watched.put(root,Boolean.TRUE)!=null) return;
@@ -115,6 +133,24 @@ final class RelockProbe extends BroadcastReceiver {
         return source==null ? "unavailable" : source.snapshot();
     }
 
+    private final SceneFade.CancelledExit cancelled=new SceneFade.CancelledExit();
+
+    boolean returnedToLock(PixelHost host,String gate) throws IllegalAccessException {
+        if (!cancelled.waiting() && !(host.visible && "going-away".equals(gate))) return false;
+        if (!entry.sceneLockSurface() || host.bouncerShowing() || host.root.getDisplay()==null
+                || host.root.getDisplay().getState()!=android.view.Display.STATE_ON) {
+            cancelled.clear();
+            return false;
+        }
+        boolean returned=cancelled.sample(host.visible,gate,currentScene(),SystemClock.uptimeMillis());
+        if (cancelled.waiting()) host.root.postInvalidateDelayed(32);
+        if (!returned || !"yes".equals(lockedState())) return false;
+        // Only the module's stale fade marker changes. Recheck every system gate.
+        entry.wakeFade.wake(true,true);
+        event("cancelled-exit idle-lock");
+        return true;
+    }
+
     private String lockedState() {
         try { if (keyguard!=null) return keyguard.isKeyguardLocked() ? "yes" : "no"; }
         catch (RuntimeException ignored) {}
@@ -128,8 +164,10 @@ final class RelockProbe extends BroadcastReceiver {
             main.removeCallbacks(check);
             main.removeCallbacks(measure);
             layoutKey=-1;
+            cancelled.clear();
             entry.wakeFade.clear();
             if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                entry.mark("screen-on");
                 String locked=lockedState();
                 entry.wakeFade.wake("yes".equals(locked),entry.fadingOnWake());
                 if (entry.wakeFade.carried()) entry.scene.requestFrame.run();
@@ -138,6 +176,7 @@ final class RelockProbe extends BroadcastReceiver {
                 main.postDelayed(check,1650);
                 main.postDelayed(check,3750);
             } else if (Intent.ACTION_SCREEN_OFF.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)) {
+                entry.mark(Intent.ACTION_USER_PRESENT.equals(action)?"user-present":"screen-off");
                 trace.end(SystemClock.elapsedRealtime(),Intent.ACTION_USER_PRESENT.equals(action));
             }
         } catch (Throwable t) { event("screen-probe-failed"); }
@@ -170,7 +209,7 @@ final class RelockProbe extends BroadcastReceiver {
                 host!=null && host.coverSwitch.isShown() && host.coverSwitch.getAlpha()>.01f,
                 entry.lockFlags()+" "+entry.scene.diagnostics()
                 +(host==null ? "" : " card="+host.sceneBounds.toShortString()+" fp="+host.sceneSensor.toShortString()
-                +" target="+host.sceneLayout.travel+" stage="+host.stageTop+".."+host.stageBottom)
+                +" mini="+host.mini.isShown()+" target="+(host.compact()?host.root.getHeight():host.sceneLayout.travel)+" stage="+host.stageTop+".."+host.stageBottom)
                 +" bindings="+entry.scene.sampleBindings());
     }
 

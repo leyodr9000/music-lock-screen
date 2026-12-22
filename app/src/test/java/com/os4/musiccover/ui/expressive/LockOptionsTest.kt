@@ -4,9 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LockOptionsTest {
+    @Test fun pillPositionDefaultsToAutomaticAndKeepsPlayerPreferenceSeparate() {
+        val fresh = LockOptions(playerGap = 182)
+        assertEquals(-1, fresh.pillGap)
+        val custom = fresh.copy(pillGap = 134)
+        assertEquals(182, custom.playerGap)
+        assertEquals(134, custom.copy(compact = false, playerGap = 120).pillGap)
+        assertEquals(-1, custom.resetDisplay().pillGap)
+    }
+
     @Test fun freshInstallKeepsNetworkingOff() {
         assertFalse(LockOptions().online)
         assertTrue(LockOptions().clock)
+        assertTrue(LockOptions().scrollTitle)
+        assertFalse(LockOptions(scrollTitle = false).copy(compact = true).scrollTitle)
+        assertTrue(LockOptions(scrollTitle = false).resetDisplay().scrollTitle)
         assertTrue(LockOptions().sweep)
         assertTrue(LockOptions().duet)
         assertEquals(22, LockOptions().gap)
@@ -33,6 +45,13 @@ class LockOptionsTest {
             assertEquals(mode, choice.fingerprint)
             assertEquals(0, choice.resetDisplay().fingerprint)
         }
+    }
+
+    @Test fun coverHeightAndPositionAreIndependent() {
+        val options = LockOptions(bias = .56f).copy(coverHeight = .62f)
+        assertEquals(.56f, options.bias, 0f)
+        assertEquals(.62f, options.copy(bias = 0f).coverHeight, 0f)
+        assertEquals(1f, options.resetDisplay().coverHeight, 0f)
     }
 
     @Test fun displayResetPreservesMasterAndConsent() {

@@ -184,6 +184,8 @@ public final class TrackIdentity {
             dur = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
         } catch (Throwable ignored) {
         }
+        NeriMetadata neri=NeriMetadata.from(pkg,md);
+        if (neri!=null) return of(pkg,neri.song,neri.artist,"",dur,str(md, MediaMetadata.METADATA_KEY_MEDIA_ID));
         return of(pkg, str(md, MediaMetadata.METADATA_KEY_TITLE), artist,
                 str(md, MediaMetadata.METADATA_KEY_ALBUM), dur,
                 str(md, MediaMetadata.METADATA_KEY_MEDIA_ID));

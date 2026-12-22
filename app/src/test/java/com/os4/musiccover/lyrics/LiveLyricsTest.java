@@ -24,6 +24,27 @@ public class LiveLyricsTest {
         assertEquals("另一首",live.text(0));
     }
 
+    @Test public void lateTranslationKeepsTheLiveHistoryAndProgress() {
+        LiveLyrics live=new LiveLyrics();
+        live.update("first","one",0);
+        live.update("next","",1100);
+        live.update("next","two",1500);
+        assertEquals(1,live.index());
+        assertTrue(live.highlight(1500)>0);
+        assertEquals("two",live.translation(1));
+        assertEquals("one",live.translation(0));
+        live.clear();
+        assertFalse(live.translated());
+        assertEquals("",live.translation(1));
+    }
+
+    @Test public void recordingChangesIgnorePartialMetadataButRejectNewIds() {
+        assertFalse(PixelLyrics.differentRecording("123",null,180000,0));
+        assertFalse(PixelLyrics.differentRecording("123","123",180000,180010));
+        assertTrue(PixelLyrics.differentRecording("123","124",180000,180010));
+        assertTrue(PixelLyrics.differentRecording(null,null,180000,185000));
+    }
+
     @Test public void seekAndEmptyMetadataDiscardOldRows() {
         LiveLyrics live=new LiveLyrics();
         live.update("before seek",18000);

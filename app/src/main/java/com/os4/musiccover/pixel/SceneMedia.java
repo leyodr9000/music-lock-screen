@@ -30,6 +30,7 @@ final class SceneMedia {
     private boolean warned;
     private SceneLayer layer;
     private Slot currentSlot;
+    private boolean controlling;
     String label="", pkg="", reason="no-lock-media";
     int count, current;
     MediaSession.Token selected;
@@ -152,7 +153,11 @@ final class SceneMedia {
                 Object base=source;
                 if (layer!=null && located && !otherSurface) {
                     try {
-                        if (binding==null) binding=layer.new Binding();
+                        if (binding==null) {
+                            binding=layer.new Binding();
+                            // Start a new lock-only composition hidden until it has a position.
+                            if (controlling) binding.fade(0);
+                        }
                         if (!binding.failed) base=binding.wrap(source);
                     } catch (Throwable failure) { reset(); binding=null; warn(failure); }
                 }
@@ -217,6 +222,7 @@ final class SceneMedia {
             Slot slot=register(key);
             slot.otherSurface=false;
             slot.located=true;
+            if (controlling && slot!=currentSlot && slot.binding!=null) slot.binding.fade(0);
             Object owner=slot.owner.get();
             // Honor a real hidden state. A cached false can predate the new composition.
             if (!slot.visible) slot.show(owner==null || Boolean.TRUE.equals(visibility.invoke(owner)));
@@ -255,6 +261,13 @@ final class SceneMedia {
         return currentSlot!=null && currentSlot.located && !currentSlot.otherSurface ? currentSlot.binding : null;
     }
 
+    boolean lockModel(Object model) {
+        if (model==null) return false;
+        for (Slot slot:slots)
+            if (slot.located && !slot.otherSurface && slot.model.get()==model) return true;
+        return false;
+    }
+
     boolean canMove() {
         SceneLayer.Binding b=binding();
         return b!=null && b.ready && !b.failed;
@@ -271,7 +284,26 @@ final class SceneMedia {
         b.move(dy,card.width(),card.height(),sensor.centerX()-card.left,sensor.centerY()-card.top-dy,radius);
     }
 
+    boolean awaitingLayer() {
+        SceneLayer.Binding b=binding();
+        return b!=null && !b.failed && !b.ready;
+    }
+
+    // There may be two attached lockscreen carousels during a Scene change.
+    // Never modify the QS route, even when SystemUI reuses a behavior object.
+    void fade(float fraction) {
+        SceneLayer.Binding b=binding();
+        controlling=true;
+        for (int i=0;i<slots.size();i++) {
+            Slot slot=slots.get(i);
+            if (slot.located && !slot.otherSurface && slot.binding!=null && slot.binding!=b)
+                slot.binding.fade(0);
+        }
+        if (b!=null) b.fade(Math.round(255*Math.max(0f,Math.min(1f,fraction))));
+    }
+
     void resetPosition() {
+        controlling=false;
         for (int i=0;i<slots.size();i++) slots.get(i).reset();
     }
 
@@ -290,7 +322,8 @@ final class SceneMedia {
             Object node=currentSlot==null ? null : currentSlot.coordinates.get();
             if (node==null || !Boolean.TRUE.equals(attached.invoke(node))) return "card-detached";
             Rect actual=measured(node,false), clipped=measured(node,true);
-            String check=SceneLayout.check(target,applied(),original.top,actual.top,
+            String check=target>0 && target==applied() && actual.top>=target && clipped.isEmpty()
+                    ? "parked" : SceneLayout.check(target,applied(),original.top,actual.top,
                     actual.height(),clipped.height());
             return check+" target="+target+" shift="+applied()+" base="+original.toShortString()
                     +" actual="+actual.toShortString()+" clip="+clipped.toShortString();
@@ -355,7 +388,8 @@ final class SceneMedia {
             try {
                 if (!Boolean.TRUE.equals(attached.invoke(node))) { reason="detached"; continue; }
                 if (currentSlot!=slot) {
-                    if (currentSlot!=null) currentSlot.reset();
+                    if (currentSlot!=null && currentSlot.located && !currentSlot.otherSurface
+                            && currentSlot.binding!=null && controlling) currentSlot.binding.fade(0);
                     currentSlot=slot;
                 }
                 return readCard(out,node,vm);
@@ -368,14 +402,16 @@ final class SceneMedia {
         reason="no-bounds";
         // Measure the untranslated card, even while the layer is animating.
         int moved=applied();
-        Object r=bounds.invoke(null,node,moved==0);
+        // During wake only a slice of the card may be inside its parent clip.
+        // Use the measured height, but require some visibility for a new binding.
+        if (moved==0 && measured(node,true).isEmpty()) return false;
+        Object r=bounds.invoke(null,node,false);
         out.set(Math.round(left.getFloat(r)),Math.round(top.getFloat(r)),
                 Math.round(right.getFloat(r)),Math.round(bottom.getFloat(r)));
         if (out.isEmpty()) return false;
         SceneLayer.Binding active=binding();
         if (active!=null) {
-            if (moved==0) active.anchor=out.top;
-            else out.offset(0,SceneLayout.origin(out.top,active.anchor,moved)-out.top);
+            out.offset(0,active.anchor.read(out.top,moved)-out.top);
         }
         List<?> pages=(List<?>)cards.invoke(vm);
         reason="no-page";

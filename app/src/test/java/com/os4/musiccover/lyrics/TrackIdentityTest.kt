@@ -34,6 +34,23 @@ class TrackIdentityTest {
         assertTrue(retry.claim(60001, true, true))
     }
 
+    @Test fun serviceTimeoutRetriesStopAndRespectRapidTrackChanges() {
+        val retry = BridgeRetry()
+        assertEquals(1800L, retry.serviceDelay(0))
+        assertFalse(retry.claimService(1800, false, true))
+        assertFalse(retry.claimService(1800, true, false))
+        assertTrue(retry.claimService(1800, true, true))
+        assertFalse(retry.claimService(1801, true, true))
+        assertEquals(15000L, retry.serviceDelay(1900))
+        assertTrue(retry.claimService(16900, true, true))
+        assertEquals(-1L, retry.serviceDelay(90000))
+        assertFalse(retry.claimService(90000, true, true))
+        retry.resetTrack()
+        assertEquals(59900L, retry.serviceDelay(17000))
+        assertFalse(retry.claimService(17000, true, true))
+        assertTrue(retry.claimService(76900, true, true))
+    }
+
     @Test fun historyCapsEventsAndHidesUnknownPackagesAndMediaIds() {
         val trace = LyricTrace()
         repeat(300) { trace.event("event-$it") }

@@ -20,8 +20,24 @@ final class SensorZone {
     // Re-evaluate after SystemUI resizes the label or reuses a carousel page.
     static int labelPadding(int original,int x,int y,int width,int height,
                             int sensorLeft,int sensorTop,int sensorBottom,float dp) {
-        int gap=Math.round(10*dp);
-        if (y+height<=sensorTop-gap || y>=sensorBottom+gap) return original;
+        return labelPadding(original,x,y,width,height,sensorLeft,sensorTop,sensorBottom,dp,0);
+    }
+
+    // The standalone glyph occupies only the center of the entry button.
+    // This is a visual exclusion only. The full sensor still owns every tap.
+    static int labelPadding(int original,int x,int y,int width,int height,
+                            int sensorLeft,int sensorTop,int sensorBottom,float dp,int mode) {
+        if (mode==2) return original;
+        boolean glyph=mode==1;
+        int gap=Math.round((glyph?4:10)*dp);
+        if (glyph) {
+            int inset=Math.max(0,(sensorBottom-sensorTop)/2-Math.round(14*dp));
+            sensorLeft+=inset;
+            sensorTop+=inset;
+            sensorBottom-=inset;
+        }
+        int vertical=glyph ? Math.round(dp) : gap;
+        if (y+height<=sensorTop-vertical || y>=sensorBottom+vertical) return original;
         int available=sensorLeft-gap-x;
         if (available<60*dp) return original;
         return Math.max(original,width-available);

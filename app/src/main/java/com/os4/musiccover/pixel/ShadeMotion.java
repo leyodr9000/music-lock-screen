@@ -118,13 +118,14 @@ final class ShadeMotion {
         private boolean armed;
         private long missing=-1;
         int gaps,expired,early;
-        private boolean fromShade,painted;
+        private boolean fromShade,painted,fromCredential,following;
         private long start=-1,last;
         private float opacity;
 
         boolean frame(boolean eligible,boolean ready,boolean shade,float pull,long now) {
             if (!eligible || shade || pull>=MINI_FADE) {
                 fromShade=eligible && (armed || ready);
+                fromCredential=following=false;
                 start=-1;
             } else if (fromShade) {
                 fromShade=false;
@@ -154,7 +155,9 @@ final class ShadeMotion {
         }
 
         void resumeCredential(float current,long now) {
+            following=false;
             start=current<1 ? now : -1;
+            fromCredential=start>=0;
             last=now;
             opacity=current;
             painted=true;
@@ -166,6 +169,18 @@ final class ShadeMotion {
         // devices have no shortcuts, or reattach them already fully opaque.
         float alpha(float pull,float shortcut,long now) {
             float limit=miniShadeAlpha(pull);
+            // Shortcut animation can start before the bouncer flag and finish
+            // after it clears. Follow intermediate values in both directions.
+            // An idle zero can also mean both shortcuts are disabled.
+            if (pull==0 && shortcut>0 && shortcut<1 && (start<0 || fromCredential)) {
+                following=true;
+                start=-1;
+                return shortcut;
+            }
+            // Do not jump from the last fractional frame back to 100% when
+            // SystemUI hides the row a frame before the password handoff.
+            if (following && pull==0 && shortcut<=0) resumeCredential(0,now);
+            following=false;
             if (start<0) return limit;
             long elapsed=now-start;
             float target=shortcut<0 ? curve(elapsed,0,110)
@@ -193,6 +208,43 @@ final class ShadeMotion {
     static float curve(float x,float a,float b) {
         float t=Math.min(1,Math.max(0,(x-a)/(b-a)));
         return t*t*(3-2*t);
+    }
+
+    // A short swipe can report a credential transition for half a second
+    // without ever leaving KEYGUARD. Animate only the lock artwork, never
+    // the password surface. Reverse from the last rendered alpha on cancel.
+    static final class AlbumCredential {
+        private long start, missing=-1;
+        private boolean leaving, returning;
+        private float initial;
+        float alpha=1;
+
+        boolean bridge(boolean eligible,long now) {
+            if (!eligible || !leaving) { missing=-1; return false; }
+            if (missing<0) missing=now;
+            return now-missing<180;
+        }
+
+        boolean frame(boolean hold,boolean ready,long now) {
+            if (hold) {
+                if (!leaving) { start=now; initial=alpha; }
+                returning=false;
+                leaving=true;
+                alpha=initial*(1-curve(now-start,0,150));
+                return alpha>0;
+            }
+            if (ready && (leaving || returning)) {
+                if (leaving) { start=now; initial=alpha; }
+                leaving=false;
+                returning=true;
+                alpha=initial+(1-initial)*curve(now-start,0,125);
+                if (alpha<1) return true;
+            }
+            leaving=returning=false;
+            missing=-1;
+            alpha=1;
+            return false;
+        }
     }
 
     // The credential scrim starts blurring a few frames after its visibility flag.

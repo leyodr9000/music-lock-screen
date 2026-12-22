@@ -15,6 +15,10 @@ final class DockPalette {
     private final PixelHost host;
     private final View target;
     private View clock, adjustedFace;
+    private int smallFaceId, largeFaceId;
+    private boolean idsRead;
+    private String lastFace="none";
+    private boolean lastTint;
     private int originalLeft, correctedLeft;
     private final int[] position=new int[2];
 
@@ -79,7 +83,7 @@ final class DockPalette {
 
     private void tintFingerprint(int value) {
         View icon=host.fingerprint;
-        if (!host.guard.stock() || host.fingerprintStyle!=0 || host.entry.scene!=null || icon==null || !icon.isShown()) {
+        if (!host.guard.stock() || host.fingerprintStyle!=0 || icon==null || !icon.isShown()) {
             clearFingerprint();
             return;
         }
@@ -140,6 +144,7 @@ final class DockPalette {
             tinted=clock;
             applied=value;
         }
+        if (stage && host.motion.open==1) lastTint=tinted!=null;
         if (t<1) host.root.postInvalidateOnAnimation();
     }
 
@@ -181,9 +186,51 @@ final class DockPalette {
 
     boolean fingerprintTinted() { return fingerprintTint!=null; }
 
+    boolean clockTinted() { return tinted!=null; }
+
     String diagnostics() {
         return "clock="+(clock==null?"unavailable":clock.getClass().getSimpleName())
-                +" tint="+(tinted!=null)+" accent="+Integer.toHexString(badge);
+                +" tint="+(tinted!=null)+" accent="+Integer.toHexString(badge)
+                +" lastFace="+lastFace+" lastTint="+lastTint;
+    }
+
+    // Scene embeds individual faces in AndroidView holders. ClockViewIds
+    // generates these IDs at runtime, so resource lookups cannot find them.
+    private View sceneClock(View v,int depth) {
+        if (depth>24 || v.getVisibility()!=View.VISIBLE || v.getAlpha()==0) return null;
+        if (!idsRead) {
+            idsRead=true;
+            try {
+                Class<?> ids=host.root.getClass().getClassLoader().loadClass(
+                        "com.android.systemui.plugins.keyguard.ui.clocks.ClockViewIds");
+                Object instance=ids.getField("INSTANCE").get(null);
+                smallFaceId=(int)ids.getMethod("getLOCKSCREEN_CLOCK_VIEW_SMALL").invoke(instance);
+                largeFaceId=(int)ids.getMethod("getLOCKSCREEN_CLOCK_VIEW_LARGE").invoke(instance);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+        }
+        int id=v.getId();
+        if ((id>0 && (id==smallFaceId || id==largeFaceId) || DockColors.sceneFace(v.getClass().getName()))
+                && v.getWidth()>0 && v.getHeight()>=24*host.backdrop.dp
+                && v.getHeight()<host.root.getHeight()*.45f) {
+            v.getLocationInWindow(position);
+            if (position[1]>=0 && position[1]<host.sceneBounds.top && v.isShown()) return v;
+        }
+        if (v instanceof ViewGroup group) for (int i=0;i<group.getChildCount();i++) {
+            View found=sceneClock(group.getChildAt(i),depth+1);
+            if (found!=null) return found;
+        }
+        return null;
+    }
+
+    private View viewClock() {
+        if (host.fingerprint==null || !(host.fingerprint.getParent() instanceof ViewGroup group)) return null;
+        for (int i=0;i<group.getChildCount();i++) {
+            View v=group.getChildAt(i);
+            if (!v.isShown() || v.getWidth()==0 || v.getHeight()==0) continue;
+            String name=v.getClass().getName();
+            if (name.endsWith(".FlexClockTextView") || clockFace(v,name,v.getId(),v.getWidth(),v.getHeight())) return v;
+        }
+        return null;
     }
 
     private void updateClock() {
@@ -191,26 +238,19 @@ final class DockPalette {
         if (now<nextClockRead && (clock==null || clock.isAttachedToWindow())) return;
         if (now<resumeUntil && clock!=null && clock.isAttachedToWindow() && !clock.isShown()) return;
         nextClockRead=now+240;
-        if (clock==null || !clock.isAttachedToWindow() || !clock.isShown()) {
+        if (clock==null || !clock.isAttachedToWindow() || !clock.isShown()
+                || host.entry.scene!=null && clock.getAlpha()==0) {
             clearClock();
-            clock=null;lockColor=null;
-            if (host.fingerprint==null || !(host.fingerprint.getParent() instanceof ViewGroup)) return;
-            ViewGroup group=(ViewGroup)host.fingerprint.getParent();
-            for (int i=0;i<group.getChildCount();i++) {
-                View v=group.getChildAt(i);
-                if (!v.isShown() || v.getWidth()==0 || v.getHeight()==0) continue;
-                String name=v.getClass().getName();
-                if (name.endsWith(".FlexClockTextView") || host.entry.scene==null
-                        && clockFace(v,name,v.getId(),v.getWidth(),v.getHeight())) {
-                    clock=v;
-                    try {
-                        Field f=v.getClass().getSuperclass().getDeclaredField("lockscreenColor");
-                        f.setAccessible(true);
-                        lockColor=f;
-                    } catch (Throwable ignored) { }
-                    break;
-                }
-            }
+            lockColor=null;
+            clock=host.entry.scene!=null ? sceneClock(host.root,0) : viewClock();
+            lastFace=clock==null ? "unavailable" : clock.getClass().getSimpleName();
+            lastTint=false;
+            if (clock==null) return;
+            try {
+                Field f=clock.getClass().getSuperclass().getDeclaredField("lockscreenColor");
+                f.setAccessible(true);
+                lockColor=f;
+            } catch (ReflectiveOperationException | RuntimeException ignored) {}
         }
         if (clock==null || !clock.isShown()) return;
         int color=clock instanceof TextView text ? text.getCurrentTextColor() : DockColors.DEFAULT_CLOCK;

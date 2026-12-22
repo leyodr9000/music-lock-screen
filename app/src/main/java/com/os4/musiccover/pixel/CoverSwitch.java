@@ -59,12 +59,13 @@ final class CoverSwitch extends View {
             invalidate();
         }
         if (scene) {
-            float factor=SceneLayout.switchScale(host.root.getWidth(),dp,host.sceneSensor.left);
+            float factor=SceneLayout.switchScale(host.coverWindow.columnWidth,dp,
+                    host.sceneSensor.left-host.coverWindow.columnLeft);
             if (compact!=factor) {
                 compact=factor;
                 invalidate();
             }
-            setX(60*dp);
+            setX(host.coverWindow.columnLeft+(host.coverWindow.columnWidth<host.root.getWidth()?44:60)*dp);
             setY(host.sceneBounds.top+host.entry.scene.applied()+6*dp);
         } else {
             host.mediaContainer.getLocationInWindow(xy);

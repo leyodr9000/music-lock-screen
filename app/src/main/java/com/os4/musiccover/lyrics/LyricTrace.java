@@ -6,19 +6,57 @@ import java.util.Iterator;
 /** Bounded main-thread history. Only pass state labels and counts, never payloads. */
 final class LyricTrace {
     static final int TRACKS=32, EVENTS=256;
-    private final long start=System.nanoTime();
+    private final java.util.function.LongSupplier clock;
+    LyricTrace() {
+        long start=System.nanoTime();
+        clock=()->(System.nanoTime()-start)/1000000L;
+    }
+    LyricTrace(long epoch) { clock=()->android.os.SystemClock.elapsedRealtime()-epoch; }
     private final ArrayDeque<Entry> recent=new ArrayDeque<>();
     private final ArrayDeque<String> timeline=new ArrayDeque<>();
     private int serial,discarded;
-    private Entry active;
+    private Entry active,neri;
+    private String lastPath="none";
+    private int stale;
+    int number() { return active==null ? 0 : active.number; }
+    void beforeSwitch(java.util.function.Supplier<String> signals) {
+        if (active!=null && active==neri) active.signals=signals.get();
+    }
+    void metadata(String summary,boolean isNeri) {
+        if (active==null || summary.equals(active.fields)) return;
+        active.fields=summary;
+        if (isNeri) neri=active;
+        event("metadata "+summary);
+    }
+    void path(int number,boolean expired,String path) {
+        if (expired || number!=number()) {
+            stale++;
+            event("discarded lookup from=#"+number);
+            return;
+        }
+        lastPath=path;
+        if (active!=null) active.path=path;
+        event("sources "+path);
+    }
+    String digest() {
+        StringBuilder out=new StringBuilder("lyricsProbe now=+").append(now()).append("ms discarded=").append(stale);
+        if (active!=null) out.append("\ncurrent #").append(active.number).append(" page=").append(active.page)
+            .append(' ').append(active.fields).append("\npath ").append(active.path);
+        else out.append(" unbound lastPath=").append(lastPath);
+        if (neri!=null && neri!=active) out.append("\nlastNeri #").append(neri.number)
+            .append(" bound=+").append(neri.when).append("ms page=").append(neri.page)
+            .append(' ').append(neri.fields).append(' ').append(neri.status).append("\nNeriPath ").append(neri.path).append(neri.signals);
+        return out.toString();
+    }
     private static final class Entry {
         int number, attempts;
         long when;
-        String before,status="pending",page="not-opened";
+        String fields="pending",path="pending",signals="",before,status="pending",page="not-opened";
     }
 
     static String player(String pkg) {
         if (pkg==null || pkg.isEmpty()) return "none";
+        if (pkg.startsWith("moe.ouom.neriplayer.")) return "Neri-variant";
         return switch (pkg) {
             case "com.netease.cloudmusic" -> "NetEase";
             case "app.sona.music" -> "Sona";
@@ -34,7 +72,7 @@ final class LyricTrace {
         for (int i=0;i<id.length();i++) if (id.charAt(i)<'0' || id.charAt(i)>'9') return "mixed";
         return "numeric";
     }
-    private long now() { return (System.nanoTime()-start)/1000000L; }
+    long now() { return clock.getAsLong(); }
     void event(String label) {
         if (timeline.size()>=EVENTS) { timeline.removeFirst(); discarded++; }
         timeline.addLast("+"+now()+"ms #"+(active==null ? "-" : active.number)+" "+label);
