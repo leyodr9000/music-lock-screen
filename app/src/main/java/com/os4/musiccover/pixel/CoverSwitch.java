@@ -25,7 +25,7 @@ final class CoverSwitch extends View {
         paint.setTypeface(Typeface.create(Typeface.DEFAULT,600,false));
         setOnClickListener(v -> {
             try {
-                if (!host.visible || host.motion.sliding || !host.allowed() || host.pull>0) return;
+                if (!host.visible || host.changingPlayer() || host.motion.sliding || !host.allowed() || host.pull>0) return;
                 host.motion.expand(!expanded);
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 host.updateLyrics();
@@ -44,7 +44,7 @@ final class CoverSwitch extends View {
     }
     void bind(boolean display,boolean stage) {
         boolean scene=host.entry.scene!=null;
-        if (!display || !scene && host.nativeCard.getWidth()<258*dp) {
+        if (!display || host.motion.sliding && host.hasExclusions() || !scene && host.nativeCard.getWidth()<258*dp) {
             if(getVisibility()!=INVISIBLE) setVisibility(INVISIBLE);
             return;
         }
@@ -52,6 +52,8 @@ final class CoverSwitch extends View {
         float fraction=scene ? 0 : Math.abs(dx)/Math.max(1,host.nativeCard.getWidth());
         float opacity=(1-PixelMotion.range(fraction,.035f,.19f))*(1-PixelMotion.range(host.pull,0,.135f));
         if (host.compactEnabled) opacity*=PixelMotion.range(host.motion.open,.58f,1);
+        opacity*=host.transition.pill();
+        setClickable(!host.changingPlayer());
         if (opacity<=0) { setVisibility(INVISIBLE); return; }
         setAlpha(opacity);
         if (lastBadge!=host.dock.palette.badge) {

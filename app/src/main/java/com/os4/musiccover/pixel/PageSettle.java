@@ -4,14 +4,37 @@ package com.os4.musiccover.pixel;
 final class PageSettle {
     enum Action { WAIT, LAYOUT, ALIGN, RELEASE }
 
+    private static final int CENTER_MS=48;
+    private Object candidate;
+    private int position;
+    private long centeredAt;
+
     private Object page;
     private int last;
     private long since;
     private boolean requested,aligned;
 
     void reset() {
+        interrupt();
+        resetRecovery();
+    }
+
+    void interrupt() { candidate=null; }
+
+    void resetRecovery() {
         page=null;
         requested=aligned=false;
+    }
+
+    // Count only uninterrupted, pointer-free frames at the same landing.
+    // Even the last pixel of a fling resets this clock.
+    boolean centered(Object nearest,int x,long now) {
+        if (!nearest.equals(candidate) || position!=x) {
+            candidate=nearest;
+            position=x;
+            centeredAt=now;
+        }
+        return now-centeredAt>=CENTER_MS;
     }
 
     Action check(Object nearest,int offset,int width,long now) {

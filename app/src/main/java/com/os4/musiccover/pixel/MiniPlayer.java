@@ -75,7 +75,8 @@ final class MiniPlayer extends View {
             fadingCard=card;
             if (card!=null) originalAlpha=card.getTransitionAlpha();
         }
-        if (card!=null) card.setTransitionAlpha(originalAlpha*ShadeMotion.playerAlpha(host.motion.open));
+        if (card!=null) card.setTransitionAlpha(originalAlpha*
+                (1-host.transition.amount*(1-ShadeMotion.playerAlpha(host.motion.open))));
     }
     private void pending(boolean pending) {
         if (waiting!=pending) {
@@ -101,7 +102,7 @@ final class MiniPlayer extends View {
     }
 
     void bind(boolean park) {
-        pending(!host.visible);
+        pending(!host.visible || host.changingPlayer());
         // Leave the native player on screen until the last frame of collapse.
         if (waiting || !park || host.entry.scene!=null) restore();
         else if (!parked()) {
@@ -139,7 +140,7 @@ final class MiniPlayer extends View {
                 pressure.cancel();press=0;
                 arrival=park?1:0;
             }
-            float t=park ? 1 : ShadeMotion.capsuleAlpha(host.motion.open);
+            float t=park ? 1 : ShadeMotion.capsuleAlpha(host.motion.open)*host.transition.amount;
             setAlpha(t);
             if (!park && host.wallpaper && t>0 && !entrance.running() && arrival==0)
                 entrance.move(0,1,MotionSpring.POP,false,0,0);
@@ -227,7 +228,7 @@ final class MiniPlayer extends View {
         int action=event.getActionMasked();
         if (action==MotionEvent.ACTION_DOWN) {
             ownsTouch=isShown() && getAlpha()>.8f && (available || host.entry.scene!=null) && usable()
-                    && host.dock.acceptsPillDown(event.getY())
+                    && host.dock.acceptsPillDown(event,event.getY())
                     && DockGeometry.pillHit(event.getX()-getX(),event.getY()-getY(),getWidth(),getHeight(),dp);
         }
         if (!ownsTouch) return false;
@@ -249,7 +250,7 @@ final class MiniPlayer extends View {
         if (velocity!=null) velocity.addMovement(event);
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                if (!usable() || !host.dock.acceptsPillDown(getY()+event.getY())
+                if (!usable() || !host.dock.acceptsPillDown(event,getY()+event.getY())
                         || !DockGeometry.pillHit(event.getX(),event.getY(),getWidth(),getHeight(),dp)) return false;
                 downX=event.getX();downY=event.getY();dragging=cancelled=false;
                 releaseTracker();

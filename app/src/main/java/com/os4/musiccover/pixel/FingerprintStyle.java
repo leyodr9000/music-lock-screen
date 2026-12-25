@@ -21,9 +21,25 @@ final class FingerprintStyle {
         return nativeDrawables ? "stock" : "drawable";
     }
 
-    // SystemUI can deliver the AOD drawable bit after the interactive page is up.
-    static boolean fingerprint(boolean middle,boolean single,boolean liveAlbum) {
-        return middle && (!single || liveAlbum);
+    enum Icon { NONE, LOCK, FINGERPRINT, UNLOCK }
+
+    // DeviceEntryIconView encodes the glyph and AOD independently. During
+    // wake the ambient flag can outlive the transition to the live album.
+    static Icon icon(int[] states,boolean liveAlbum) {
+        Icon icon=Icon.NONE;
+        for (int attr:states) {
+            if (attr==android.R.attr.state_single && !liveAlbum) return Icon.NONE;
+            Icon next=switch (attr) {
+                case android.R.attr.state_first -> Icon.LOCK;
+                case android.R.attr.state_middle -> Icon.FINGERPRINT;
+                case android.R.attr.state_last -> Icon.UNLOCK;
+                default -> Icon.NONE;
+            };
+            if (next==Icon.NONE) continue;
+            if (icon!=Icon.NONE && icon!=next) return Icon.NONE;
+            icon=next;
+        }
+        return icon;
     }
 
     // On View, the sensor fades with the drag and the player is still over it.
@@ -39,8 +55,18 @@ final class FingerprintStyle {
         return transition && (selected==1 || selected==2) && (wasVisible ? wasAlbum : carried);
     }
 
-    static int resolve(String layers,int selected,boolean expanded,boolean fingerprint) {
-        return expanded && fingerprint && "stock".equals(layers) && (selected==1 || selected==2)
+    static int resolve(String layers,int selected,boolean expanded,boolean knownIcon) {
+        return expanded && knownIcon && "stock".equals(layers) && (selected==1 || selected==2)
                 ? selected : 0;
+    }
+
+    // Half-screen notifications restore the stock layers, but the album still
+    // owns their colors. Check the applied mode, not the saved preference.
+    static boolean canTintIcon(String layers,int appliedMode,Icon icon) {
+        return appliedMode!=2 && icon!=Icon.NONE && "stock".equals(layers);
+    }
+
+    static boolean tintBackground(String layers,int appliedMode,boolean albumTint) {
+        return albumTint && appliedMode==0 && "stock".equals(layers);
     }
 }

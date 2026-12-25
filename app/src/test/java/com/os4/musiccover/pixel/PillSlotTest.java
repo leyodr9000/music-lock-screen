@@ -15,7 +15,7 @@ public class PillSlotTest {
         assertEquals(2488,slot.y(195,0)+97.5f,0);
         assertEquals(2488,slot.y(189,0)+94.5f,0);
         assertEquals(26,slot.range.margin(slot.range.top(-1)));
-        assertEquals(23,slot.range.margin(slot.range.belowLast));
+        assertEquals(23,slot.range.margin(slot.range.last));
         assertTrue(slot.acceptsDown(2565));
         assertFalse(slot.acceptsDown(2566));
         slot.measure(1200,2670,3.25f,2488,inset,518,1954,682,2118,1650,23);
@@ -34,11 +34,13 @@ public class PillSlotTest {
         }
     }
 
-    @Test public void gestureAllowanceNeverOverridesLowFingerprint() {
+    @Test public void automaticGestureAllowanceNeverOverridesLowFingerprint() {
         int inset=slot.bottomInset(2640,3.5f,0,112);
-        slot.measure(1216,2640,3.5f,2444,inset,509,2296,707,2494,1700,0);
+        slot.measure(1216,2640,3.5f,2444,inset,509,2296,707,2494,1700,-1);
         assertTrue(slot.above);
         assertEquals(2296-42,slot.y(210,0)+210,0);
+        slot.measure(1216,2640,3.5f,2444,inset,509,2296,707,2494,1700,0);
+        assertEquals(2640-inset,slot.y(210,0)+210,0);
     }
 
     @Test public void pjd110DragUpAndResetKeepBothPillsTogether() {
@@ -52,32 +54,52 @@ public class PillSlotTest {
             assertEquals(preview.top(gap),slot.y(210,0),0);
             assertEquals(slot.y(210,0)+105,slot.y(203,0)+101.5f,0);
             assertTrue(slot.cardLimit>=1093+644);
-            assertTrue(slot.y(210,90)+210<=2296-42);
+            assertTrue(slot.y(210,90)+210<=2640-84);
+            if (gap<0) assertTrue(slot.y(210,90)+210<=2296-42);
             if (gap<0) assertEquals(2149,slot.center,0);
             if (gap==160) assertEquals(2640-560-210,slot.y(210,0),0);
         }
     }
 
-    @Test public void manualAboveAndBelowClampToSafeEdgesAcrossDensities() {
+    @Test public void manualPillPassesThroughEntryContinuouslyAcrossDensities() {
         for (float dp : new float[]{2.5f,2.625f,3,3.5f,4}) {
             int h=Math.round(900*dp),inset=Math.round(34*dp);
             int top=Math.round(640*dp),bottom=Math.round(716*dp);
             int min=Math.round(526*dp),gap=Math.round(12*dp);
             int size=Math.round(60*dp);
-            int last=h;
+            int last=h-inset-size;
+            boolean overlaps=false;
             for(int n=0;n<500;n++) {
                 slot.measure(1280,h,dp,h-60*dp,inset,525,top,755,bottom,min,n);
-                assertTrue(slot.range.below() && slot.range.above());
+                assertTrue(slot.range.above() && !slot.range.below());
                 int y=slot.range.top(n);
-                assertTrue(y<=last);
+                assertTrue(y<=last && last-y<=Math.ceil(dp)+1);
                 assertEquals(y,slot.y(size,0),0);
                 assertEquals(y,slot.range.top(slot.range.margin(y)));
                 assertTrue(y>=min && y+size<=h-inset);
-                assertTrue(y+size<=top-gap || y>=bottom+gap);
-                assertTrue(slot.y(size,90)+size<=top-gap || y>=bottom+gap);
+                overlaps|=y<bottom && y+size>top;
+                assertTrue(slot.y(size,90)+size<=h-inset);
                 last=y;
             }
+            assertTrue(overlaps);
+            slot.measure(1280,h,dp,h-60*dp,inset,525,top,755,bottom,min,-1);
+            assertTrue(slot.y(size,0)+size<=top-gap || slot.y(size,0)>=bottom+gap);
         }
+    }
+
+    @Test public void lineageEntryAllowsManualOverlapWhileAutomaticStillAvoidsIt() {
+        int inset=slot.bottomInset(2460,2.75f,66,88);
+        for (int gap : new int[]{-1,229,186,132,80,50,24,0,-1}) {
+            slot.measure(1080,2460,2.75f,2298,inset,441,2058,639,2256,1227,gap);
+            float y=slot.y(165,0);
+            if (gap<0) assertTrue(y+165<=2058-33);
+            if (gap==80) assertTrue(y<2256 && y+165>2058);
+            if (gap==0) assertEquals(2394,y+165,0f);
+            assertEquals(y,PlayerPlacement.decode(slot.range.encode()).top(gap),0f);
+            assertEquals(y+82.5f,slot.y(159,0)+79.5f,0f);
+        }
+        assertFalse(slot.acceptsDown(2372));
+        assertTrue(slot.acceptsDown(2371));
     }
 
     @Test public void noSensorPillStillRespectsNavigationAndPlayer() {

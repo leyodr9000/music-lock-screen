@@ -14,6 +14,9 @@ final class SceneColors {
     private final Class<?> function;
     private final Object unit;
     final Filter art,buttons;
+    private SceneLayer.Binding shortcuts;
+    private Method then;
+    private Object prefix;
 
     SceneColors(ClassLoader loader) throws Exception {
         function=loader.loadClass("kotlin.jvm.functions.Function1");
@@ -35,6 +38,23 @@ final class SceneColors {
         for (Method m:new Method[]{decorate,read,write,draw,context,canvas,size}) m.setAccessible(true);
         art=new Filter();
         buttons=new Filter();
+        // Prepend the transform to move touch handling along with the drawing.
+        // Never translate the Scene root, media layer or sensor.
+        try {
+            Class<?> modifier=loader.loadClass("androidx.compose.ui.Modifier");
+            SceneLayer layer=new SceneLayer(loader,modifier,function,unit);
+            then=modifier.getDeclaredMethod("then",modifier);
+            then.setAccessible(true);
+            SceneLayer.Binding binding=layer.new Binding();
+            prefix=binding.wrap(modifier.getField("Companion").get(null));
+            shortcuts=binding;
+        } catch (ReflectiveOperationException unavailable) { prefix=null; }
+    }
+
+    void moveShortcuts(int dy,float opacity) {
+        if (shortcuts==null) return;
+        shortcuts.fade(Math.round(255*opacity));
+        shortcuts.move(dy,0,0,0,0,0);
     }
 
     final class Filter {
@@ -71,6 +91,7 @@ final class SceneColors {
                 if (source==wrapped) return null;
                 if (last.get()!=source || wrapped==null) {
                     wrapped=decorate.invoke(null,source,block);
+                    if (this==buttons && prefix!=null) wrapped=then.invoke(prefix,wrapped);
                     last=new WeakReference<>(source);
                     result=new WeakReference<>(wrapped);
                 }

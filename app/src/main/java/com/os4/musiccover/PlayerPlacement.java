@@ -6,11 +6,13 @@ package com.os4.musiccover;
 public final class PlayerPlacement {
     public int width,height,card,artTop,sensorTop,sensorBottom,automatic;
     public int first,last,belowFirst,belowLast;
+    public int shortcutTop=-1, notifyTop=-1;
     public float density;
 
     public void measure(int w,int h,float dp,int base,int cardHeight,int upper,int sensorStart,
                         int sensorEnd,int limit,int footer,int normal,boolean movable) {
         width=w; height=h; density=dp; card=cardHeight; artTop=upper; automatic=normal;
+        shortcutTop=notifyTop=-1;
         boolean sensor=sensorStart>0 && sensorEnd>sensorStart && sensorEnd<h;
         sensorTop=sensor ? sensorStart : 0;
         sensorBottom=sensor ? sensorEnd : 0;
@@ -18,31 +20,88 @@ public final class PlayerPlacement {
         last=belowLast=-1;
         belowFirst=0;
         if (!movable || base<0 || card<72*dp || upper<0 || base+card>h) return;
-        int gap=Math.round(10*dp);
-        int end=footer<0 ? limit : h-Math.max(Math.round(24*dp),footer+Math.round(dp));
-        last=Math.min(end,sensor ? sensorTop-gap : Math.round(.77f*h))-card;
-        if (sensor && sensorTop-gap>=upper+64*dp && footer>=0 && sensorTop>base+card) {
-            belowFirst=Math.max(first,sensorBottom+Math.round(6*dp));
-            belowLast=end-card;
+        // Manual placement can use all space above the actual system insets.
+        // Keep the conservative row limit until the window reports its insets.
+        int end=footer<0 ? limit : h-footer;
+        last=Math.min(h,end)-card;
+    }
+
+    public int aboveTarget() {
+        if (sensorTop<=0) return last;
+        return Math.max(first,Math.min(last,sensorTop-Math.round(10*density)-card));
+    }
+
+    // Keep the below-sensor preset reachable even on very short displays.
+    public int belowTarget() {
+        return Math.min(last,Math.max(first,sensorBottom+Math.round(6*density)));
+    }
+
+    private boolean touchesRow(int y,int row) {
+        return row>=0 && y+card>row-Math.round(10*density) && y<row+Math.round(70*density);
+    }
+
+    // Manual placement owns the bottom space. Reserve a 60dp control row above
+    // the card when needed, leaving the physical fingerprint target untouched.
+    public int raisedRow(int y) {
+        if (!touchesRow(y,shortcutTop) && !touchesRow(y,notifyTop)) return -1;
+        return rowAbove(y);
+    }
+
+    private int rowAbove(int y) {
+        int top=y-Math.round(70*density);
+        if (sensorTop>0 && top<sensorBottom+Math.round(12*density)
+                && top+Math.round(72*density)>sensorTop)
+            top=sensorTop-Math.round(72*density);
+        return Math.max(0,top);
+    }
+
+    public int manualArtEnd(int y) {
+        int row=raisedRow(y);
+        return row<0 ? artEnd(y) : Math.min(artEnd(y),row-Math.round(8*density));
+    }
+
+    /** Shared by the lock screen and both editors. Inputs are the preferred positions,
+     * never last frame's displaced coordinates. No preference is lost on collision. */
+    public static final class Arrangement {
+        public int player, pill, raised, artBottom;
+
+        public void resolve(PlayerPlacement p,int cardY,int pillY,boolean manual,boolean pillFirst) {
+            player=cardY;
+            pill=pillY;
+            raised=-1;
+            if (pillY>=0 && (pillFirst || !manual) && p.above()) {
+                // The pill can push the player up as far as the minimum art band.
+                int ceiling=pillY-(int)Math.ceil(10*p.density)-p.card;
+                player=Math.min(cardY,Math.max(p.first,ceiling));
+            }
+            // A shortcut at the bottom can still collide after the pill has
+            // pushed the card clear. Never move the pill a second time for it.
+            boolean hitsPill=p.touchesRow(player,pillY);
+            if (manual && (p.touchesRow(player,p.shortcutTop) || hitsPill)) {
+                raised=p.rowAbove(player);
+                if (hitsPill) pill=raised;
+            }
+            artBottom=p.artEnd(player);
+            if (raised>=0) artBottom=Math.min(artBottom,raised-Math.round(8*p.density));
+            if (pill>=0 && pill<player) artBottom=Math.min(artBottom,pill-Math.round(8*p.density));
         }
     }
 
-    // Both pills use the same 60dp touch envelope, even though the mini view is 58dp.
-    // Keep the automatic anchor reachable even on a particularly short display.
+    // Both pills share one continuous manual range. Keep the entry bounds for
+    // the preview and presets, but apply avoidance only to the automatic anchor.
     public void measurePill(int w,int h,float dp,int sensorStart,int sensorEnd,
                             int inset,int minTop,int autoTop) {
         width=w; height=h; density=dp; card=Math.round(60*dp);
         automatic=autoTop;
         sensorTop=sensorStart; sensorBottom=sensorEnd;
-        int gap=Math.round(12*dp);
-        int end=h-inset-card;
         first=Math.min(autoTop,Math.max(h/2,minTop));
-        last=sensorTop>0 ? Math.min(end,sensorTop-gap-card) : end;
-        belowFirst=sensorTop>0 ? Math.max(first,sensorBottom+gap) : 0;
-        belowLast=sensorTop>0 ? end : -1;
+        last=h-inset-card;
+        belowFirst=0;
+        belowLast=-1;
     }
 
     public boolean above() { return first<=last; }
+    // A still-running older SystemUI can return a split pill range until reload.
     public boolean below() { return belowFirst<=belowLast; }
 
     public int top(int marginDp) {
@@ -71,24 +130,28 @@ public final class PlayerPlacement {
         width=p.width; height=p.height; density=p.density; card=p.card; artTop=p.artTop;
         sensorTop=p.sensorTop; sensorBottom=p.sensorBottom; automatic=p.automatic;
         first=p.first; last=p.last; belowFirst=p.belowFirst; belowLast=p.belowLast;
+        shortcutTop=p.shortcutTop; notifyTop=p.notifyTop;
     }
 
     // Only share geometry. No song, notification or biometric data.
     public String encode() {
         return width+","+height+","+density+","+card+","+artTop+","+sensorTop+","+sensorBottom+","
-                +automatic+","+first+","+last+","+belowFirst+","+belowLast;
+                +automatic+","+first+","+last+","+belowFirst+","+belowLast+","+shortcutTop+","+notifyTop;
     }
 
     public static PlayerPlacement decode(String value) {
         try {
             String[] f=value.split(",");
-            if (f.length!=12) return null;
+            if (f.length!=12 && f.length!=14) return null;
             PlayerPlacement p=new PlayerPlacement();
             p.width=Integer.parseInt(f[0]); p.height=Integer.parseInt(f[1]); p.density=Float.parseFloat(f[2]);
             p.card=Integer.parseInt(f[3]); p.artTop=Integer.parseInt(f[4]);
             p.sensorTop=Integer.parseInt(f[5]); p.sensorBottom=Integer.parseInt(f[6]);
             p.automatic=Integer.parseInt(f[7]); p.first=Integer.parseInt(f[8]); p.last=Integer.parseInt(f[9]);
             p.belowFirst=Integer.parseInt(f[10]); p.belowLast=Integer.parseInt(f[11]);
+            if (f.length==14) {
+                p.shortcutTop=Integer.parseInt(f[12]); p.notifyTop=Integer.parseInt(f[13]);
+            }
             if (p.width<=0 || p.height<=0 || !(p.density>0 && p.density<20)
                     || p.card<=0 || p.card>=p.height || p.automatic<0 || p.automatic+p.card>p.height) return null;
             return p;

@@ -1,4 +1,4 @@
-# 音乐锁屏 · Music Lock Screen · Pixel Android 16、17 / PixelOS 17
+# 音乐锁屏 · Music Lock Screen
 
 基于 zyl6932/HyperMusicCover 的 06f768d。应用直接配置真机锁屏。打开应用无需启动播放器。使用 JDK 21 和 Android SDK 37.2，运行 `gradlew.bat :app:assembleDebug -PmcVersionName=0.1.0-pixel`。默认打包 LSPosed 模块，静态作用域仅含 com.android.systemui。更换模块代码后，在首页右上角「⋮」中选择「重启作用域」，确认后通过 Root 仅重启 SystemUI。普通配置变更无需重启。右上角「使用说明」简述歌词提供器和锁屏操作。
 
@@ -13,6 +13,14 @@
 构建时可用 `-PpixelSourceUrl=<对应版本的 HTTPS 源码地址>` 填入「关于」页。未配置时标注为本地修改版。公开分发前，在下载页面同时提供该版本的完整对应源码和构建脚本，保留版权、许可、修改说明和日期。不要提交私钥或签名凭据。当前调试包沿用上游包名，公开发布前应确定独立包名、签名和更新方案，避免与原版冲突。
 
 「关于」页复用上游致谢名单。构建时自动带入根目录的 LICENSE、NOTICE 和 assets/licenses 下的 GPL v3 与 Apache 2.0 文本。PixelOS 安装包排除未使用的 ColorOS 取餐码组件及其图片。发布前还需核对实际依赖的第三方许可、图标与素材授权。
+
+## 2026-12-25 · 0.2.1-rc.7 · 应用排除、位置联动和歌词提示
+
+自 v0.2.0 起，可让指定应用保留系统播放卡。卡片和底部胶囊共用位置预览及避让逻辑，横滑停稳后再移动，返回同一会话时恢复歌词页。修复预览发黑、图标圆底和半屏通知取色，优化方形封面切换和多播放器识别。新增原生 Pixel Android 18 Beta 的实验性适配。
+
+检测到音理音理提供器后，在原有卡片中说明如何开启「ColorOS 锁屏岛歌词」。按钮只打开播放器。实时歌词最多保留当前句和前十句，整首时间轴优先。未改变其他播放器的历史行数。
+
+构建使用 JDK 21 和 Android SDK 37.2。执行 `./gradlew --offline testDebugUnitTest assembleDebug assembleRelease -PmcVersionName=0.2.1-rc.7 -PmcVersionCode=200007 -PpixelSourceUrl=https://github.com/leyodr9000/music-lock-screen/tree/v0.2.1-rc.7`。首次构建需先取得依赖。测试版沿用 v0.2.0 的 Android Debug 证书，源码不含签名密钥。
 
 ## 0.2.0 · 锁屏布局和歌词更新
 

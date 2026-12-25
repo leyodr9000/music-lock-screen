@@ -14,6 +14,23 @@ final class SceneRoute {
         this.locationIndex=locationIndex;
     }
 
+    // Compose now emits two change masks on some builds. Only the lock media
+    // signature with the known model, behavior and modifier slots is safe to wrap.
+    static Method carousel(Class<?> owner,Class<?> model,Class<?> behavior,Class<?> modifier,
+                           Class<?> composer) throws NoSuchMethodException {
+        Method found=null;
+        for (SceneColorRoute candidate:SceneColorRoute.find(owner,"CardCarousel",modifier,composer)) {
+            Method method=candidate.method;
+            Class<?>[] args=method.getParameterTypes();
+            if (!method.getName().equals("CardCarousel") || candidate.slot!=4
+                    || args[0]!=model || args[2]!=behavior || args.length<12 || args[10]!=composer) continue;
+            if (found!=null) throw new NoSuchMethodException("Ambiguous CardCarousel");
+            found=method;
+        }
+        if (found==null) throw new NoSuchMethodException("CardCarousel");
+        return found;
+    }
+
     static SceneRoute resolve(Method method,Class<?> behavior,Class<?> location) {
         if (!method.getName().equals("Media") || !location.isEnum()) return null;
         Class<?>[] types=method.getParameterTypes();

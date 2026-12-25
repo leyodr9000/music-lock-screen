@@ -3,6 +3,9 @@ package com.os4.musiccover.pixel;
 import com.os4.musiccover.PlayerPlacement;
 
 final class DockGeometry {
+    static float rowAlpha(float progress) {
+        return 1-PixelMotion.range(progress,.09f,.36f)+PixelMotion.range(progress,.44f,.74f);
+    }
     // One envelope for both touch targets (60dp notification / 58dp mini).
     // Keep the resting slot independent of the reveal animation and of the
     // media card it constrains, so neither can push the other back next frame.
@@ -48,7 +51,9 @@ final class DockGeometry {
             range.measurePill(width,height,dp,overlaps?top:0,overlaps?bottom:0,
                     inset,minTop,Math.round(center-half));
             if (margin>=0) center=range.top(margin)+half;
-            above=overlaps && center<top;
+            // Only Auto has a ceiling at the entry icon. In manual mode even
+            // the reveal animation must start at the selected position.
+            above=margin<0 && overlaps && center<top;
             maxCenter=above ? Math.min(lowest,top-gap-half) : lowest;
             cardLimit=(int)Math.floor(center-half-10*dp);
         }

@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LockOptionsTest {
+    @Test fun exclusionsStartEmptyAndSurviveDisplayChanges() {
+        val fresh = LockOptions()
+        assertTrue(fresh.excludedPlayers.isEmpty())
+        val picked = setOf("tv.danmaku.bili", "org.example.video")
+        val options = fresh.copy(excludedPlayers = picked, gap = 40)
+        assertEquals(picked, options.copy(enabled = false).resetDisplay().excludedPlayers)
+        assertTrue(options.copy(excludedPlayers = emptySet()).resetDisplay().excludedPlayers.isEmpty())
+    }
+
     @Test fun pillPositionDefaultsToAutomaticAndKeepsPlayerPreferenceSeparate() {
         val fresh = LockOptions(playerGap = 182)
         assertEquals(-1, fresh.pillGap)

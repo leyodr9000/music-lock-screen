@@ -47,6 +47,11 @@ final class DockColors {
         double n=channel/255.0;
         return n<=.04045?n/12.92:Math.pow((n+.055)/1.055,2.4);
     }
+    // An achromatic cover should not borrow a saturated wallpaper hue. The
+    // native clock color is still the fallback when the session has no art.
+    static int fallback(boolean artwork,int system) {
+        return artwork ? 0xffe6e6e6 : system;
+    }
     static int albumClock(int album,int fallback) {
         if (album==NEUTRAL) return fallback;
         // albumTone maps each hue channel to [39,78]. Reuse that exact hue
@@ -59,6 +64,11 @@ final class DockColors {
         }
         while (luminance(accent)<.60) accent=blend(accent,0xffffffff,.1f);
         return accent;
+    }
+
+    // Collapsing the player restores the system clock, not the media controls.
+    static DockColors controls(int album,int clock) {
+        return from(album,albumClock(album,clock));
     }
 
     static DockColors from(int album,int clock) {

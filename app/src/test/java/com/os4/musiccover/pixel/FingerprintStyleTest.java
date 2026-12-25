@@ -1,9 +1,39 @@
 package com.os4.musiccover.pixel;
 
 import org.junit.Test;
+import android.R.attr;
+import com.os4.musiccover.pixel.FingerprintStyle.Icon;
 import static org.junit.Assert.*;
 
 public class FingerprintStyleTest {
+    @Test public void musicNotificationsKeepEveryVisibleGlyphOnTheAlbumPalette() {
+        for (boolean view : new boolean[]{true,false}) {
+            boolean expanded=FingerprintStyle.onAlbum(false,true,view,0);
+            assertFalse(expanded);
+            for (Icon icon : new Icon[]{Icon.LOCK,Icon.FINGERPRINT,Icon.UNLOCK}) {
+                for (int preference=0;preference<=2;preference++) {
+                    int rows=FingerprintStyle.resolve("stock",preference,expanded,true);
+                    assertEquals(0,rows);
+                    assertTrue(FingerprintStyle.canTintIcon("stock",rows,icon));
+                    int album=FingerprintStyle.resolve("stock",preference,true,true);
+                    assertEquals(preference!=2,FingerprintStyle.canTintIcon("stock",album,icon));
+                }
+            }
+        }
+        assertFalse(FingerprintStyle.canTintIcon("stock",0,Icon.NONE));
+        assertFalse(FingerprintStyle.canTintIcon("drawable",0,Icon.UNLOCK));
+    }
+
+    @Test public void notificationPageTintsRestoredBackgroundRegardlessOfAlbumPreference() {
+        for (int preference=0;preference<=2;preference++) {
+            int album=FingerprintStyle.resolve("stock",preference,true,true);
+            int rows=FingerprintStyle.resolve("stock",preference,false,true);
+            assertEquals(preference==0,FingerprintStyle.tintBackground("stock",album,true));
+            assertTrue(FingerprintStyle.tintBackground("stock",rows,true));
+            assertFalse(FingerprintStyle.tintBackground("stock",rows,false));
+            assertFalse(FingerprintStyle.tintBackground("drawable",rows,true));
+        }
+    }
     @Test public void externalStylesWinEvenWhenOurSelectionWasSavedEarlier() {
         String[] states={
             FingerprintStyle.classify(0,255,false,false,true,true),
@@ -18,12 +48,37 @@ public class FingerprintStyleTest {
             assertEquals(0,FingerprintStyle.resolve(state,mode,true,true));
     }
 
-    @Test public void lateAmbientFlagCannotReopenTheCutoutOnAnAwakePlayer() {
-        assertTrue(FingerprintStyle.fingerprint(true,true,true));
-        assertFalse(FingerprintStyle.fingerprint(true,true,false));
-        assertTrue(FingerprintStyle.fingerprint(true,false,false));
-        assertFalse(FingerprintStyle.fingerprint(false,true,true));
-        assertFalse(FingerprintStyle.fingerprint(false,false,true));
+    @Test public void allEntryGlyphsFollowBothStylesOnTheAlbum() {
+        int[] glyphs={attr.state_first,attr.state_middle,attr.state_last};
+        Icon[] icons={Icon.LOCK,Icon.FINGERPRINT,Icon.UNLOCK};
+        for (int i=0;i<glyphs.length;i++) {
+            int[] states={glyphs[i],-attr.state_single};
+            Icon icon=FingerprintStyle.icon(states,true);
+            assertEquals(icons[i],icon);
+            assertEquals(icon,FingerprintStyle.icon(states,false));
+            for (int mode=0;mode<=2;mode++) {
+                assertEquals(mode,FingerprintStyle.resolve("stock",mode,true,icon!=Icon.NONE));
+                assertEquals(0,FingerprintStyle.resolve("stock",mode,false,icon!=Icon.NONE));
+                assertEquals(0,FingerprintStyle.resolve("drawable",mode,true,icon!=Icon.NONE));
+            }
+        }
+    }
+
+    @Test public void ambientStaysNativeUntilTheAlbumIsAwake() {
+        for (int glyph:new int[]{attr.state_first,attr.state_middle,attr.state_last}) {
+            int[] ambient={glyph,attr.state_single};
+            assertEquals(Icon.NONE,FingerprintStyle.icon(ambient,false));
+            assertEquals(Icon.NONE,FingerprintStyle.icon(new int[]{attr.state_single,glyph},false));
+            assertEquals(FingerprintStyle.icon(new int[]{glyph},true),FingerprintStyle.icon(ambient,true));
+        }
+    }
+
+    @Test public void unknownAndAmbiguousStatesStayUntouched() {
+        for (int[] states:new int[][]{{},{0},{attr.state_single},{attr.state_enabled,-attr.state_last},
+                {attr.state_first,attr.state_middle}}) {
+            assertEquals(Icon.NONE,FingerprintStyle.icon(states,true));
+            assertEquals(Icon.NONE,FingerprintStyle.icon(states,false));
+        }
     }
 
     @Test public void draggingAndReversingDoNotReopenThePlayerCutout() {
@@ -59,7 +114,7 @@ public class FingerprintStyleTest {
         assertFalse(FingerprintStyle.carryCredential(false,true,true,true,2));
     }
 
-    @Test public void onlyExpandedFingerprintAcceptsAValidChoice() {
+    @Test public void onlyExpandedEntryIconAcceptsAValidChoice() {
         String stock=FingerprintStyle.classify(255,255,false,false,true,true);
         assertEquals("stock",stock);
         for (int mode=1;mode<=2;mode++) {

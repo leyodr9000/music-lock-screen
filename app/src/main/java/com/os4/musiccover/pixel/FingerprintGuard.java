@@ -20,6 +20,8 @@ final class FingerprintGuard extends View {
     private ImageView bg,fg;
     private boolean maskedBg,maskedFg;
     private ImageView tintedForeground;
+    private boolean tintableIcon, tintedDisc;
+    private int tintedColor, tintedWeight;
     private int mode,blocked;
     private String state="unknown";
     private int lastX,lastY,lastAlpha;
@@ -29,7 +31,6 @@ final class FingerprintGuard extends View {
         host=owner;
         bgId=host.id("device_entry_icon_bg");
         fgId=host.id("device_entry_icon_fg");
-        glyph.setColorFilter(new PorterDuffColorFilter(Color.WHITE,PorterDuff.Mode.SRC_IN));
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         setFocusable(false);
         setWillNotDraw(true);
@@ -48,18 +49,7 @@ final class FingerprintGuard extends View {
                 b.getDrawable() instanceof GradientDrawable && f.getDrawable() instanceof AnimatedStateListDrawable);
     }
 
-    // Both supported DeviceEntryIconView.getIconState implementations encode
-    // fingerprint as state_middle and AOD as state_single. Leave lock and unlock alone.
-    private boolean middle,single;
-    private boolean fingerprint(ImageView front,boolean liveAlbum) {
-        middle=single=false;
-        if (front==null || front.getDrawable()==null) return false;
-        for (int attr:front.getDrawable().getState()) {
-            if (attr==android.R.attr.state_single) single=true;
-            if (attr==android.R.attr.state_middle) middle=true;
-        }
-        return FingerprintStyle.fingerprint(middle,single,liveAlbum);
-    }
+    private FingerprintStyle.Icon icon=FingerprintStyle.Icon.NONE, lastIcon=FingerprintStyle.Icon.NONE;
 
     private static boolean sized(View layer,View entry) {
         ViewGroup.LayoutParams p=layer.getLayoutParams();
@@ -71,7 +61,6 @@ final class FingerprintGuard extends View {
     private String lastLayers="unknown";
     private int lastMode;
     private float lastZ,bx,by,fx,fy;
-    private boolean lastFinger;
 
     // A retained Scene may keep an older, invisible holder with the same ID.
     View visibleEntry(View v,int id) {
@@ -93,12 +82,13 @@ final class FingerprintGuard extends View {
         return host.entry.scene!=null && "unknown".equals(current) ? lastLayers : current;
     }
     String diagnostics() { return " fpStyle="+host.fingerprintStyle+" fpLayers="+status()+" fpBlocked="+blocked
-            +" lastLayers="+lastLayers+" lastFingerprint="+lastFinger+" lastMode="+lastMode
+            +" lastLayers="+lastLayers+" lastFingerprint="+(lastIcon==FingerprintStyle.Icon.FINGERPRINT)
+            +" lastIcon="+lastIcon+" lastMode="+lastMode
             +" lastZ="+lastZ+" scaleBg="+bx+"/"+by+" scaleFg="+fx+"/"+fy; }
     int probeBits() {
         return mode | (maskedBg?4:0) | (maskedFg?8:0) | (zone.radius>0?16:0)
                 | (LockProbe.opacity(bg)>0?32:0) | (LockProbe.opacity(fg)>0?64:0)
-                | (lastFinger?128:0) | ((blocked&255)<<8);
+                | (lastIcon==FingerprintStyle.Icon.FINGERPRINT?128:0) | ((blocked&255)<<8);
     }
     String probe() {
         return "fp="+sensor.toShortString()+" zone="+zone.radius+" state="+state+" style="+host.fingerprintStyle
@@ -106,8 +96,10 @@ final class FingerprintGuard extends View {
                 +" masks="+maskedBg+"/"+maskedFg+" blocked="+blocked;
     }
     boolean stock() { return "stock".equals(state); }
-    // The chosen setting may be suspended for a lock glyph or a third-party
-    // style. Only reclaim label space for the style actually applied.
+    boolean tintBackground(boolean albumTint) {
+        return FingerprintStyle.tintBackground(state,mode,albumTint) && !maskedBg;
+    }
+    // Only reclaim label space for the style actually applied.
     int labelMode() {
         if (!maskedBg) return 0;
         return mode==2 && maskedFg ? 2 : mode==1 ? 1 : 0;
@@ -118,14 +110,46 @@ final class FingerprintGuard extends View {
     }
 
     // Keep ImageAlpha, visibility, layout, click actions and the actual sensor untouched.
-    private void clearCredentialTint() {
-        if (tintedForeground!=null && tintedForeground.getColorFilter()==glyph.getColorFilter())
-            tintedForeground.clearColorFilter();
+    private void clearIconTint() {
+        if (tintedForeground==null) return;
+        tintedForeground.setRenderEffect(null);
         tintedForeground=null;
+        glyph.setColorFilter(null);
+        if (!willNotDraw()) invalidate();
+    }
+
+    // SystemUI tints the foreground independently of the circle. A side-mounted
+    // sensor can have a GONE background even in Default. Preserve light and dark
+    // masks on a visible disc, and use the exact album accent for a bare icon.
+    void tintIcon(boolean tint,int color,float weight) {
+        int alpha=Math.round(255*weight);
+        if (!tint || !tintableIcon || alpha<=0 || fg==null || !fg.isShown()) {
+            clearIconTint();
+            return;
+        }
+        if (fg.getColorFilter()!=null) {
+            clearIconTint(); // An external filter superseded ours.
+            return;
+        }
+        boolean disc=mode==0 && bg.isShown() && bg.getTransitionAlpha()>0;
+        if (fg==tintedForeground && tintedDisc==disc
+                && tintedColor==color && tintedWeight==alpha) return;
+        ColorFilter filter=disc ? PixelDock.shortcutFilter(color,weight)
+                : new PorterDuffColorFilter((color&0xffffff)|(alpha<<24),PorterDuff.Mode.SRC_ATOP);
+        // Mutating AnimatedStateListDrawable's filter can suppress the system
+        // tint on later states even after clearColorFilter(). Leave it intact.
+        fg.setRenderEffect(RenderEffect.createColorFilterEffect(filter));
+        glyph.setColorFilter(filter);
+        tintedForeground=fg;
+        tintedDisc=disc;
+        tintedColor=color;
+        tintedWeight=alpha;
+        if (!willNotDraw()) invalidate();
     }
 
     private void restore() {
-        clearCredentialTint();
+        clearIconTint();
+        tintableIcon=false;
         if (maskedBg && bg.getTransitionAlpha()==0) bg.setTransitionAlpha(1);
         if (maskedFg && fg.getTransitionAlpha()==0) fg.setTransitionAlpha(1);
         maskedBg=maskedFg=false;
@@ -134,29 +158,24 @@ final class FingerprintGuard extends View {
     }
 
     // Once the card disappears the native foreground is exposed. Keep the same
-    // white glyph without keeping a second drawing layer or a media hit target.
+    // accent without keeping a second drawing layer or a media hit target.
     void credential() {
         disable();
         prepare(true,true);
-        if (mode==1 && fg!=null && fg.getColorFilter()==null) {
-            fg.setColorFilter(glyph.getColorFilter());
-            tintedForeground=fg;
-        }
+        tintIcon(mode==1,host.dock.palette.badge,1);
     }
 
     void prewarm(boolean interactive) {
-        clearCredentialTint();
         disable(); // No player hit area or duplicate foreground until layout is valid.
         prepare(true,interactive);
     }
 
     void prepare(boolean expanded) {
-        clearCredentialTint();
         // Both paths have passed display, doze, dream and keyguard checks.
         prepare(expanded,true);
         if (expanded) {
             lastLayers=state;
-            lastFinger=middle;
+            lastIcon=icon;
             lastMode=mode;
             if (host.fingerprint!=null && bg!=null && fg!=null) {
                 lastZ=host.fingerprint.getTranslationZ();
@@ -172,12 +191,18 @@ final class FingerprintGuard extends View {
         state=detected;
         ImageView back=entry!=null && entry.findViewById(bgId) instanceof ImageView b ? b : null;
         ImageView front=entry!=null && entry.findViewById(fgId) instanceof ImageView f ? f : null;
-        int next=FingerprintStyle.resolve(state,host.fingerprintStyle,
-                expanded && entry!=null && entry.isShown(),fingerprint(front,liveAlbum));
+        icon=front==null || front.getDrawable()==null ? FingerprintStyle.Icon.NONE
+                : FingerprintStyle.icon(front.getDrawable().getState(),liveAlbum);
+        boolean shown=entry!=null && entry.isShown();
+        int next=FingerprintStyle.resolve(state,host.fingerprintStyle,expanded && shown,icon!=FingerprintStyle.Icon.NONE);
         if (back!=bg || front!=fg || next!=mode) restore();
         bg=back;
         fg=front;
         mode=next;
+        // Only the layer masks depend on expansion. PixelHost passes the same
+        // album tint to the exposed glyph, its disc and the shortcuts.
+        tintableIcon=shown && FingerprintStyle.canTintIcon(state,mode,icon);
+        if (!tintableIcon) clearIconTint();
         if (mode!=0 && bg.getTransitionAlpha()==1) {
             bg.setTransitionAlpha(0);
             maskedBg=true;
@@ -225,7 +250,7 @@ final class FingerprintGuard extends View {
         setY(sensor.centerY()-radius-location[1]);
         // The notification stack draws over keyguard on View builds. Paint the
         // native foreground in front of the uncut player without creating a second button.
-        boolean draw=zone.overlaps() && mode==1 && fg!=null && fg.isShown();
+        boolean draw=!host.manualCard() && zone.overlaps() && mode==1 && fg!=null && fg.isShown();
         if (willNotDraw()==draw) {
             setWillNotDraw(!draw);
             invalidate();
@@ -244,10 +269,23 @@ final class FingerprintGuard extends View {
         if (mode!=1 || fg==null || lastAlpha<=0 || !zone.overlaps()) return;
         int save=c.save();
         c.translate(lastX+fg.getLeft(),lastY+fg.getTop());
+        // Direct draw() bypasses the ImageView's render node.
         glyph.setAlpha(Math.min(255,lastAlpha));
         c.saveLayer(0,0,fg.getWidth(),fg.getHeight(),glyph);
         fg.draw(c);
         c.restoreToCount(save);
+    }
+
+    // In mini mode the card guard is disarmed. Test the live entry on DOWN
+    // so a manually overlapping pill cannot take the unlock gesture.
+    boolean entryHit(MotionEvent event) {
+        View entry=host.fingerprint;
+        if (entry==null || !entry.isAttachedToWindow() || !entry.isShown()
+                || entry.getWidth()<=0 || entry.getHeight()<=0) return false;
+        entry.getLocationOnScreen(location);
+        int radius=Math.max(entry.getWidth(),entry.getHeight())/2+Math.round(4*host.backdrop.dp);
+        return SensorZone.contains(event.getRawX(),event.getRawY(),location[0]+entry.getWidth()/2,
+                location[1]+entry.getHeight()/2,radius);
     }
 
     boolean hit(MotionEvent event) {

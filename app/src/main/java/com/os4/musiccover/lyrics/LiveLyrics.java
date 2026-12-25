@@ -2,8 +2,13 @@ package com.os4.musiccover.lyrics;
 
 /** A short display history, never inserted into the song cache or exported as timed lyrics. */
 final class LiveLyrics {
-    private final String[] rows=new String[3];
+    // A Neri mirror sends only the current line. Keep enough prior lines for
+    // the largest visible window, without changing other players' history.
+    static final int NERI_HISTORY=10;
+    private static final int DEFAULT_ROWS=3;
+    private final String[] rows=new String[1+NERI_HISTORY];
     private final String[] translations=new String[rows.length];
+    private int capacity=DEFAULT_ROWS;
     private int index=-1;
     private long start;
     private float msPerChar=295;
@@ -16,14 +21,24 @@ final class LiveLyrics {
         msPerChar=295;
     }
 
+    void bindPlayer(String pkg) {
+        clear();
+        capacity=NeriMetadata.PACKAGE.equals(pkg) ? rows.length : DEFAULT_ROWS;
+    }
+
+    int count() { return Math.min(capacity,index+1); }
+
     void update(String line,long position) { update(line,"",position); }
 
     String translation(int i) {
-        return text(i).isEmpty() ? "" : translations[i%rows.length];
+        return text(i).isEmpty() ? "" : translations[i%capacity];
     }
 
     boolean translated() {
-        for (String value:translations) if (value!=null && !value.isBlank()) return true;
+        for (int i=0;i<capacity;i++) {
+            String value=translations[i];
+            if (value!=null && !value.isBlank()) return true;
+        }
         return false;
     }
 
@@ -37,7 +52,7 @@ final class LiveLyrics {
             String last=text(index);
             if (elapsed< -300 || elapsed>15000) clear();
             else if (line.equals(last)) {
-                if (!sub.isBlank()) translations[index%rows.length]=sub;
+                if (!sub.isBlank()) translations[index%capacity]=sub;
                 return;
             }
             else if (elapsed>=850 && elapsed<=7500) {
@@ -45,15 +60,15 @@ final class LiveLyrics {
                 msPerChar=.7f*msPerChar+.3f*Math.max(120,Math.min(500,pace));
             }
         }
-        rows[++index%rows.length]=line;
-        translations[index%rows.length]=sub;
+        rows[++index%capacity]=line;
+        translations[index%capacity]=sub;
         start=position;
         duration=Math.max(1100,Math.min(6500,Math.round(msPerChar*line.codePointCount(0,line.length()))));
     }
 
     int index() { return index; }
     String text(int i) {
-        return i<0 || i>index || index-i>=rows.length ? "" : rows[i%rows.length];
+        return i<0 || i>index || index-i>=capacity ? "" : rows[i%capacity];
     }
     float highlight(long position) {
         return sweep(text(index),position-start,duration);

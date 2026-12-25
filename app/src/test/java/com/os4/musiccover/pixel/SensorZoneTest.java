@@ -4,6 +4,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SensorZoneTest {
+    @Test public void overlappingPillsKeepUnlockCircleSeparateFromTheirSideControls() {
+        assertTrue(SensorZone.contains(540,2157,540,2157,110));
+        assertTrue(SensorZone.contains(650,2157,540,2157,110));
+        assertFalse(SensorZone.contains(651,2157,540,2157,110));
+        assertFalse(SensorZone.contains(760,2157,540,2157,110));
+        assertFalse(SensorZone.contains(540,2157,540,2157,0));
+    }
     @Test public void hiddenAndIconOnlyCanReturnTitleWidthWithoutChangingHitTarget() {
         int full=SensorZone.labelPadding(8,120,2370,845,60,630,2412,2592,3.75f,0);
         assertTrue(full>8);

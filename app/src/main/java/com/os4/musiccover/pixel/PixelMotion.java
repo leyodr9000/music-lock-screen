@@ -19,10 +19,8 @@ final class PixelMotion {
     private boolean lifting;
     float open=1, sensor=1, offset;
     private float startX,startY;
-    private boolean tracking,dragging;
+    private boolean tracking,dragging,hidingSensor;
     boolean sliding;
-    private long centeredAt;
-    private View candidate;
     private final PageSettle settle=new PageSettle();
     View centeredPage;
     private final int nextId,prevId,playId;
@@ -97,11 +95,11 @@ final class PixelMotion {
     }
     void reset() {
         clearPulse();
-        tracking=dragging=sliding=lifting=false;
+        tracking=dragging=sliding=lifting=hidingSensor=false;
         returnToLock.cancel();
         exit=0;
         settle.reset();
-        candidate=centeredPage=null; centeredAt=0; offset=0; tapped=0;
+        centeredPage=null; offset=0; tapped=0;
         toggle.cancel();
         fade.cancel();
         sensor=1;open=host.wallpaper?0:1;
@@ -115,6 +113,7 @@ final class PixelMotion {
     }
 
     void observe(MotionEvent e) {
+        observeCard(e,true);
         int action=e.getActionMasked();
         if (!host.wallpaper) {
             if (action==MotionEvent.ACTION_DOWN) {
@@ -124,6 +123,8 @@ final class PixelMotion {
                 float inset=(host.entry.scene==null ? 80 : 20)*host.backdrop.dp;
                 lifting=downY>host.stageTop && downY<host.root.getHeight()-inset
                         && (host.entry.scene==null || !host.dock.rowsOpen());
+            } else if (dragging) {
+                lifting=false;
             } else if (lifting && action==MotionEvent.ACTION_MOVE && e.getPointerCount()==1) {
                 float distance=downY-e.getY();
                 if (Math.abs(distance)>Math.abs(e.getX()-downX)) {
@@ -139,33 +140,67 @@ final class PixelMotion {
                 }
             }
         }
+    }
+
+    void cancelCardTouch() {
+        if (tracking && sliding) host.root.postInvalidateOnAnimation();
+        tracking=dragging=false;
+        tapped=0;
+    }
+
+    // On an excluded card only observe the pointer lifetime. SystemUI keeps
+    // its normal dispatch, including all transport controls and fling physics.
+    void observeCard(MotionEvent e,boolean feedback) {
+        int action=e.getActionMasked();
         if (action==MotionEvent.ACTION_DOWN) {
             dragging=false;
-            tracking=host.nativeCard!=null && host.nativeCard.getGlobalVisibleRect(host.bounds)
-                    && host.bounds.contains((int)e.getX(),(int)e.getY());
+            int x=(int)e.getX(),y=(int)e.getY();
+            tracking=host.entry.scene==null
+                    ? host.nativeCard!=null && host.nativeCard.getGlobalVisibleRect(host.bounds)
+                        && host.bounds.contains(x,y)
+                    : host.hasExclusions() && host.sceneBounds.contains(x,y-host.entry.scene.applied());
             tapped=0;
             if (tracking) {
+                settle.reset();
                 startX=e.getX();startY=e.getY();
-                tapped=hits(nextId,e)?nextId:hits(prevId,e)?prevId:hits(playId,e)?playId:0;
+                if (feedback) tapped=hits(nextId,e)?nextId:hits(prevId,e)?prevId:hits(playId,e)?playId:0;
             }
-        } else if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1) {
-            if (tracking && !dragging && tapped!=0 && action==MotionEvent.ACTION_UP
+        } else if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {
+            if (feedback && tracking && !dragging && tapped!=0 && action==MotionEvent.ACTION_UP
                     && hits(tapped,e)) {
                 if (tapped!=playId) host.track.tap(tapped==nextId?1:-1,SystemClock.uptimeMillis());
                 if (!host.wallpaper && e.getEventTime()-e.getDownTime()<450) bounce(tapped);
             }
-            if (dragging) host.root.postInvalidateOnAnimation();
-            tracking=dragging=false;
+            cancelCardTouch();
+        } else if (e.getPointerCount()!=1) {
+            tapped=0;
         } else if (tracking && action==MotionEvent.ACTION_MOVE) {
             float dx=Math.abs(e.getX()-startX),dy=Math.abs(e.getY()-startY);
-            if (dx>8*host.backdrop.dp && dx>dy*1.25f) dragging=true;
+            if (!dragging && dx>8*host.backdrop.dp && dx>dy*1.25f) {
+                dragging=true;
+                // A fast fling may cross a whole page between pre-draws.
+                if (host.hasExclusions()) slide(true,false);
+            }
         }
     }
-    private void slide(boolean active) {
-        if (sliding==active) return;
+    private void slide(boolean active,boolean stalled) {
+        if (active && !sliding) clearPulse();
         sliding=active;
-        if (active) clearPulse();
-        fade.to(sensor,active?0:1,active?MotionSpring.EFFECT:MotionSpring.FADE);
+        boolean hide=active && !stalled && host.visible && host.entry.scene==null;
+        if (hidingSensor==hide) return;
+        hidingSensor=hide;
+        fade.to(sensor,hide?0:1,hide?MotionSpring.EFFECT:MotionSpring.FADE);
+    }
+
+    // View supplies the actual page and x. Scene supplies a session and index.
+    boolean waitingForCenter(Object page,int position,long now) {
+        if (!sliding) return false;
+        if (tracking) return true;
+        if (settle.centered(page,position,now)) {
+            slide(false,false);
+            settle.reset();
+        } else host.root.postInvalidateOnAnimation();
+        return sliding;
     }
 
     // A partially clipped label is not a session change. Track the nearest *page*,
@@ -184,17 +219,21 @@ final class PixelMotion {
         }
         int distance=Integer.MAX_VALUE;
         View nearest=null;
+        boolean before=false,after=false;
         for (int i=0;i<strip.getChildCount();i++) {
             View v=strip.getChildAt(i);
             if (v.getVisibility()!=View.VISIBLE || v.getWidth()==0) continue;
             v.getLocationInWindow(pos);
             int x=pos[0]-left;
             if (Math.abs(x)<Math.abs(distance)) { distance=x; nearest=v; }
+            if (x<0) before=true;
+            if (x>0) after=true;
         }
         long now=SystemClock.uptimeMillis();
-        if (nearest==null) { offset=0; settle.reset(); slide(false); return null; }
+        if (nearest==null) { offset=0; settle.reset(); slide(false,false); return null; }
         offset=distance;
         boolean moving=Math.abs(distance)>Math.max(2f,host.backdrop.dp);
+        boolean stalled=false;
         // SystemUI may remove a media session while the shade is detached.
         // Its LinearLayout can keep the former child positions after wakeup.
         // Request a fresh layout before falling back to a native scroll.
@@ -209,27 +248,22 @@ final class PixelMotion {
                     carousel.scrollBy(distance,0);
                     break;
                 case RELEASE:
-                    // A static translation is not a swipe. Never leave the
-                    // physical fingerprint affordance hidden indefinitely.
-                    moving=false;
+                    // Restore the sensor and stop polling a stationary strip.
+                    // A timeout between two pages is never a landing.
+                    stalled=true;
+                    moving=before && after && host.hasExclusions() && !host.mini.parked();
                     break;
                 case WAIT:
                     break;
             }
-            if (moving) host.root.postInvalidateOnAnimation();
-        } else settle.reset();
-        if (moving && host.visible) {
-            candidate=null; centeredAt=0;
-            slide(true);
-        } else if (sliding) {
-            if (candidate!=nearest || dragging) {
-                candidate=nearest;
-                centeredAt=now;
-            }
-            if (!dragging && now-centeredAt>=48) slide(false);
-            else if (!dragging) host.root.postInvalidateOnAnimation();
+            if (!stalled) host.root.postInvalidateOnAnimation();
+        } else settle.resetRecovery();
+        if (moving && (host.visible || !host.enabled && host.hasExclusions())) {
+            settle.interrupt();
+            slide(true,stalled);
+            return null;
         }
-        if (sliding) return null;
+        if (waitingForCenter(nearest,distance,now)) return null;
         if (nearest!=centeredPage) {
             centeredPage=nearest;
             host.resetTrack();

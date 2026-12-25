@@ -12,7 +12,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.List;
 
-/** Android 17 SceneContainer. All Compose types here belong to SystemUI's loader. */
+/** SceneContainer. All Compose types here belong to SystemUI's loader. */
 final class SceneMedia {
     private static final String UI="com.android.systemui.media.remedia.ui.";
     private static final String LAYOUT="androidx.compose.ui.layout.";
@@ -22,8 +22,9 @@ final class SceneMedia {
     int installedRoutes;
     Runnable requestFrame;
     private final Method positioned, attached, bounds, cards, index;
-    private final Field behavior, title, session, data, token, left, top, right, bottom;
-    private final Field packageName, marked, background, drawable;
+    private final Field behavior, left, top, right, bottom;
+    private final Field marked, background, drawable, visibleFunction, receiver;
+    private final SceneCardData cardData;
     private final Class<?> function;
     private final Object unit;
     private final ArrayList<Slot> slots=new ArrayList<>(4);
@@ -51,20 +52,23 @@ final class SceneMedia {
         Class<?> keyguard=loader.loadClass("com.android.systemui.keyguard.ui.viewmodel.KeyguardMediaViewModel");
         visibility=keyguard.getDeclaredMethod("isMediaVisible");
         visibility.setAccessible(true);
-        behavior=field(keyguard,"mediaUiBehavior");
+        behavior=optional(keyguard,"mediaUiBehavior");
+        Class<?> behaviorType=behavior!=null ? behavior.getType() : loader.loadClass(UI+"compose.MediaUiBehavior");
         Class<?> vm=loader.loadClass(UI+"viewmodel.MediaViewModel");
+        visibleFunction=behavior==null ? optional(vm,"isVisible") : null;
+        Field bound=null;
+        if (visibleFunction!=null) {
+            try { bound=optional(loader.loadClass("kotlin.jvm.internal.CallableReference"),"receiver"); }
+            catch (ClassNotFoundException ignored) {}
+        }
+        receiver=bound;
         cards=vm.getDeclaredMethod("getCards");
         index=vm.getDeclaredMethod("getCurrentIndex");
         cards.setAccessible(true);
         index.setAccessible(true);
-        Class<?> card=loader.loadClass(vm.getName()+"$cards$2$1$1");
-        title=field(card,"title");
-        session=field(card,"$session");
-        data=field(session.getType(),"$dataModel");
-        token=field(data.getType(),"token");
-        packageName=optional(data.getType(),"packageName");
-        marked=optional(card,"$isCurrentSession");
-        background=optional(data.getType(),"background");
+        cardData=SceneCardData.resolve(vm);
+        marked=cardData.marked;
+        background=cardData.background;
         Field image=null;
         try {
             image=optional(loader.loadClass("com.android.systemui.common.shared.model.Icon$Loaded"),"drawable");
@@ -75,19 +79,15 @@ final class SceneMedia {
         Class<?> location=null;
         try { location=loader.loadClass(UI+"compose.Media$Location"); }
         catch (ClassNotFoundException ignored) {} // Older builds can still publish visibility.
-        Method match=null;
-        for (Method m:loader.loadClass(UI+"compose.MediaKt").getDeclaredMethods()) {
+        Class<?> media=loader.loadClass(UI+"compose.MediaKt");
+        for (Method m:media.getDeclaredMethods()) {
             if (location!=null && m.getName().equals("Media")) {
-                SceneRoute route=SceneRoute.resolve(m,behavior.getType(),location);
+                SceneRoute route=SceneRoute.resolve(m,behaviorType,location);
                 if (route!=null) routes.add(route);
             }
-            if (!m.getName().equals("CardCarousel")) continue;
-            Class<?>[] params=m.getParameterTypes();
-            if (params.length==12 && params[0]==vm && params[2]==behavior.getType() && params[4]==modifier)
-                match=m;
         }
-        if (match==null) throw new NoSuchMethodException("CardCarousel");
-        carousel=match;
+        if (locationOnly() && routes.isEmpty()) throw new NoSuchMethodException("Media location");
+        carousel=SceneRoute.carousel(media,vm,behaviorType,modifier,loader.loadClass("androidx.compose.runtime.Composer"));
         Class<?> coords=loader.loadClass(LAYOUT+"LayoutCoordinates");
         attached=coords.getDeclaredMethod("isAttached$1");
         bounds=loader.loadClass(LAYOUT+"LayoutCoordinatesKt").getDeclaredMethod("boundsInWindow",coords,boolean.class);
@@ -104,6 +104,8 @@ final class SceneMedia {
         try { layer=new SceneLayer(loader,modifier,function,unit); }
         catch (Throwable unavailable) { Xp.w("[HMC-Pixel] Native media layer unavailable"); }
     }
+
+    boolean locationOnly() { return behavior==null; }
 
     // Recomposition can leave an outgoing keyguard and a new one alive together.
     // Never let a late visibility/position callback overwrite another card's binding.
@@ -145,7 +147,17 @@ final class SceneMedia {
         Object[] observe(List<?> args) throws ReflectiveOperationException {
             Object source=args.get(4);
             if (source==null) return null;
-            if (model.get()!=args.get(0)) model=new WeakReference<>(args.get(0));
+            if (model.get()!=args.get(0)) {
+                model=new WeakReference<>(args.get(0));
+                if (receiver!=null) {
+                    Object fn=visibleFunction.get(args.get(0));
+                    Object target=receiver.getDeclaringClass().isInstance(fn) ? receiver.get(fn) : null;
+                    if (visibility.getDeclaringClass().isInstance(target)) {
+                        owner=new WeakReference<>(target);
+                        show(Boolean.TRUE.equals(visibility.invoke(target)));
+                    } else owner.clear();
+                }
+            }
             Object result=observed.get();
             if (source==result) return null;
             // A restart lambda can pass our existing modifier back to the hook.
@@ -183,7 +195,17 @@ final class SceneMedia {
         Slot slot=find(key);
         if (slot==null) {
             slot=new Slot(key);
-            if (slots.size()==4) slots.remove(0).reset();
+            if (slots.size()==4) {
+                // A fresh behavior can be created even if Compose skips the inner
+                // carousel. Discard unused routes before a live attached binding.
+                int evict=0;
+                for (int i=0;i<slots.size();i++) {
+                    Slot candidate=slots.get(i);
+                    if (candidate.model.get()==null || candidate.otherSurface) { evict=i; break; }
+                    if (candidate!=currentSlot && slots.get(evict)==currentSlot) evict=i;
+                }
+                slots.remove(evict).reset();
+            }
             slots.add(slot);
         }
         return slot;
@@ -192,6 +214,15 @@ final class SceneMedia {
     void visibility(Object owner,boolean show) {
         try {
             visibilityCalls++;
+            if (locationOnly()) {
+                // Newer SystemUI constructs the behavior inside LockscreenElement.
+                // Visibility alone must never authorize a QS or shade composition.
+                for (int i=0;i<slots.size();i++) {
+                    Slot slot=slots.get(i);
+                    if (slot.owner.get()==owner && slot.located && !slot.otherSurface) slot.show(show);
+                }
+                return;
+            }
             Object key=behavior.get(owner);
             if (key==null) return;
             Slot slot=register(key);
@@ -331,7 +362,9 @@ final class SceneMedia {
     }
 
     String diagnostics() {
-        return "routes="+installedRoutes+" visibleCalls="+visibilityCalls+" media="+locationCalls
+        return "routes="+installedRoutes+" routeKey="+(locationOnly()?"location":"owner")
+                +" carouselArgs="+carousel.getParameterCount()+" cardData="+(cardData.indexed()?"instance":"session")
+                +" visibleCalls="+visibilityCalls+" media="+locationCalls
                 +" lock="+lockCalls+" carousel="+carouselCalls+" matched="+boundCalls
                 +" layer="+(layer==null ? "absent" : canMove() ? "ready" :
                 binding()!=null && binding().failed ? "failed" : "idle")+" shift="+applied();
@@ -419,12 +452,11 @@ final class SceneMedia {
         current=page(pages,(Integer)index.invoke(vm));
         if (current<0) return false;
         Object page=pages.get(current);
-        if (!session.getDeclaringClass().isInstance(page)) return false;
-        String text=(String)title.get(page);
-        Object item=session.get(page);
-        Object source=item==null ? null : data.get(item);
-        selected=source==null ? null : (MediaSession.Token)token.get(source);
-        String name=source==null || packageName==null ? null : (String)packageName.get(source);
+        if (!cardData.title.getDeclaringClass().isInstance(page)) return false;
+        String text=(String)cardData.title.get(page);
+        Object source=cardData.source(vm,page);
+        selected=source==null ? null : (MediaSession.Token)cardData.token.get(source);
+        String name=cardData.packageName(page,source);
         pkg=name==null ? "" : name;
         label=text==null ? "" : text;
         art=artwork(source);

@@ -58,9 +58,9 @@ final class DockPalette {
 
     private View tinted, fingerprintTint;
     private int fingerprintColor;
+    private float fingerprintWeight;
     private int applied,fromClock,toClock;
     private long clockStart;
-    private boolean useArt;
     private long resumeUntil;
 
     void resumeClock() {
@@ -71,7 +71,6 @@ final class DockPalette {
     private void clearClock() {
         if (tinted!=null) tinted.setRenderEffect(null);
         tinted=null;
-        clearFingerprint();
         applied=fromClock=toClock=0;
     }
 
@@ -81,22 +80,22 @@ final class DockPalette {
         fingerprintColor=0;
     }
 
-    private void tintFingerprint(int value) {
+    void bindFingerprint(boolean tint) {
         View icon=host.fingerprint;
-        if (!host.guard.stock() || host.fingerprintStyle!=0 || icon==null || !icon.isShown()) {
+        if (!host.guard.tintBackground(tint) || icon==null || !icon.isShown()) {
             clearFingerprint();
             return;
         }
         View bg=icon.findViewById(host.id("device_entry_icon_bg"));
         if (bg!=fingerprintTint) clearFingerprint();
-        if (bg==null || value==fingerprintColor) return;
-        // Preserve luminance on dark sensors so a light glyph stays legible.
-        android.graphics.ColorMatrix color=new android.graphics.ColorMatrix(new float[]{
-            ((value>>16)&255)/255f,0,0,0,0, 0,((value>>8)&255)/255f,0,0,0,
-            0,0,(value&255)/255f,0,0, 0,0,0,1,0});
-        bg.setRenderEffect(RenderEffect.createColorFilterEffect(new android.graphics.ColorMatrixColorFilter(color)));
+        int value=badge;
+        float weight=host.transition.amount;
+        if (bg==null || value==fingerprintColor && weight==fingerprintWeight) return;
+        // Discard wallpaper hue while preserving luminance for dark sensors.
+        bg.setRenderEffect(RenderEffect.createColorFilterEffect(PixelDock.shortcutFilter(value,weight)));
         fingerprintTint=bg;
         fingerprintColor=value;
+        fingerprintWeight=weight;
     }
 
     // Tint only the clock pixels. Its original text color, doze animation and
@@ -105,11 +104,7 @@ final class DockPalette {
         boolean resume=stage && tint && SystemClock.elapsedRealtime()<resumeUntil;
         if (stage) updateClock();
         alignFace(stage);
-        int goal=tint ? DockColors.albumClock(album,clockColor) : clockColor;
-        if (useArt!=tint) {
-            useArt=tint;
-            transition(SystemClock.elapsedRealtime());
-        }
+        int goal=tint ? DockColors.albumClock(album,albumFallback()) : clockColor;
         // A returning page already has a sampled album. Do not fade from
         // wallpaper colors again. Leave ongoing changes between songs intact.
         if (resume && tinted==null && old!=next) {
@@ -138,7 +133,7 @@ final class DockPalette {
         float t=clockStart==0 ? 1 : PixelMotion.artBlend(now-clockStart);
         if (t>=1 && goal==clockColor) { clearClock(); return; }
         int value=DockColors.blend(fromClock,goal,t);
-        if (tint) tintFingerprint(value); else clearFingerprint();
+        if (host.transition.amount<1) value=DockColors.blend(clockColor,value,host.transition.amount);
         if (value!=applied) {
             clock.setRenderEffect(clockEffect(clock,value));
             tinted=clock;
@@ -182,7 +177,7 @@ final class DockPalette {
         } catch (android.content.res.Resources.NotFoundException ignored) { return false; }
     }
 
-    int shelfAccent() { return useArt ? badge : DockColors.albumClock(album,badge); }
+    int shelfAccent() { return badge; }
 
     boolean fingerprintTinted() { return fingerprintTint!=null; }
 
@@ -302,8 +297,12 @@ final class DockPalette {
         }
     }
 
+    private int albumFallback() {
+        return DockColors.fallback(requested!=null,clockColor);
+    }
+
     private void transition(long start) {
-        DockColors palette=DockColors.from(album,useArt ? DockColors.albumClock(album,clockColor) : clockColor);
+        DockColors palette=DockColors.controls(album,albumFallback());
         if (palette.surface==next.surface && palette.badge==next.badge) return;
         old=new DockColors(surface,ink,badge,glyph,arrow,rim);
         next=palette;
@@ -320,9 +319,10 @@ final class DockPalette {
         glyph=DockColors.blend(old.glyph,next.glyph,t);
         arrow=DockColors.blend(old.arrow,next.arrow,t);
         rim=DockColors.blend(old.rim,next.rim,t);
+        if (host.mini.getVisibility()==View.VISIBLE) host.mini.invalidate();
         if (t<1) { target.postInvalidateOnAnimation(); host.coverSwitch.postInvalidateOnAnimation(); }
         else old=next;
     }
 
-    void close() { restoreFace(); clearClock(); generation++; requested=null;clock=null; }
+    void close() { restoreFace(); clearClock(); clearFingerprint(); generation++; requested=null;clock=null; }
 }

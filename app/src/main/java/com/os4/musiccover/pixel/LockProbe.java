@@ -40,7 +40,8 @@ final class LockProbe {
             long now=SystemClock.elapsedRealtime();
             boolean scene=h.entry.scene!=null;
             int bg=opacity(h.backdrop),mini=opacity(h.mini);
-            boolean quiet=show && !defer && !pending && h.pull==0 && h.motion.exit==0 && !h.motion.sliding;
+            boolean quiet=show && !defer && !pending && h.pull==0 && h.motion.exit==0
+                    && !h.motion.sliding && !h.changingPlayer();
             boolean resting=quiet && compact && h.motion.open<=.01f && !h.miniReturn.fading();
             boolean parked=scene ? compact && h.entry.scene.applied()>=h.root.getHeight() : h.mini.parked();
             int alerts=0;

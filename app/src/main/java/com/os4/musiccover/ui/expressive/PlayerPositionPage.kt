@@ -120,7 +120,9 @@ internal fun PlayerPositionPage(options: LockOptions, pill: Boolean, edit: (Int)
         PlayerPlacement().apply {
             measure(w, h, dp, base, card, base, sensor, end, h - (104 * dp).roundToInt(),
                 (24 * dp).roundToInt(), sensor - card - (10 * dp).roundToInt(), true)
-            if (below()) automatic = (belowFirst + belowLast) / 2
+            if (belowTarget() >= sensorBottom) automatic = (belowTarget() + last) / 2
+            shortcutTop = h - (89 * dp).roundToInt()
+            notifyTop = shortcutTop
         }
     }
     val samplePill = remember(sample) {
@@ -141,21 +143,36 @@ internal fun PlayerPositionPage(options: LockOptions, pill: Boolean, edit: (Int)
         actual = parse(report.first())
         actualPill = report.getOrNull(1)?.let(::parse)
     }
-    val measured = actual != null && (!pill || actualPill != null)
+    val measured = actual != null && actualPill != null
     val player = if (measured) actual!! else sample
-    val p = if (pill) (if (measured) actualPill!! else samplePill) else player
+    val capsule = if (measured) actualPill!! else samplePill
+    val p = if (pill) capsule else player
     val gap = if (pill) options.pillGap else options.playerGap
     var drag by remember(p, gap) { mutableStateOf<Int?>(null) }
     val preference = drag ?: gap
-    val y = p.top(preference)
-    val lower = p.below() && y >= p.belowFirst
+    val cardGap = if (pill) options.playerGap else preference
+    val pillGap = if (pill) preference else options.pillGap
+    val cardY = player.top(cardGap)
+    val pillY = capsule.top(pillGap)
+    val pillFirst = if (drag != null) pill else options.pillFirst && pillGap >= 0
+    val positions = remember(player, capsule, cardY, pillY, cardGap, pillFirst) {
+        PlayerPlacement.Arrangement().apply {
+            resolve(player, cardY, pillY, cardGap >= 0 && player.above(), pillFirst)
+        }
+    }
+    val y = if (pill) positions.pill else positions.player
+    val split = pill && p.below() // Older SystemUI reports had two separate ranges.
+    val lower = split && y >= p.belowFirst
+    val upperTarget = if (split) p.last else p.aboveTarget()
+    val lowerTarget = if (split) p.belowFirst else p.last
     val automatic = preference < 0
     val adjustable = p.above() || p.below()
     val from = if (lower) p.belowFirst else p.first
     val to = if (lower) p.belowLast else p.last
     val minDp = p.margin(to)
     val maxDp = p.margin(from)
-    val shown = p.margin(y)
+    val shown = p.margin(p.top(preference))
+    val atUpper = shown >= p.margin(upperTarget)
     val title = str(R.string.music_position_bottom)
     val commit by rememberUpdatedState { drag?.let(edit); drag = null }
 
@@ -174,7 +191,7 @@ internal fun PlayerPositionPage(options: LockOptions, pill: Boolean, edit: (Int)
             val previewHeight = (maxHeight - 290.dp).coerceIn(306.dp, 550.dp)
             Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-                PositionPreview(p, y, drag != null, measured, previewHeight, if (pill) player else null, options.playerGap,
+                PositionPreview(player, capsule, pill, positions, drag != null, measured, previewHeight,
                     { drag = it }, { commit() }, { drag = null })
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -194,10 +211,16 @@ internal fun PlayerPositionPage(options: LockOptions, pill: Boolean, edit: (Int)
                         }
                     }
                     option(R.string.music_position_auto, automatic, true, -1)
-                    option(if (p.sensorTop > 0) R.string.music_position_above else R.string.music_position_custom,
-                        !automatic && !lower && p.above(), p.above(), p.margin(p.last))
-                    if (p.sensorTop > 0) option(R.string.music_position_below,
-                        !automatic && lower, p.below(), p.margin(p.belowFirst))
+                    option(when {
+                        p.sensorTop == 0 -> R.string.music_position_custom
+                        upperTarget + p.card > p.sensorTop -> R.string.music_position_high
+                        else -> R.string.music_position_above
+                    }, !automatic && p.above() && (if (split) !lower else atUpper),
+                        p.above(), p.margin(upperTarget))
+                    if (p.sensorTop > 0) option(
+                        if (lowerTarget < p.sensorBottom) R.string.music_position_low else R.string.music_position_below,
+                        !automatic && (if (split) lower else !atUpper && shown <= p.margin(lowerTarget)),
+                        adjustable, p.margin(lowerTarget))
                 }
                 Spacer(Modifier.height(12.dp))
                 Surface(shape = RoundedCornerShape(26.dp), color = c.surfaceContainer) {
@@ -234,12 +257,21 @@ internal fun PlayerPositionPage(options: LockOptions, pill: Boolean, edit: (Int)
                                 modifier = Modifier.weight(1f).semantics { contentDescription = title })
                             step(1)
                         }
-                        Text(str(when {
+                    val effective = p.margin(y)
+                    if (effective != shown) {
+                        Text(str(R.string.music_position_effective, effective), style = MaterialTheme.typography.labelLarge,
+                            color = c.primary)
+                    }
+                    Text(str(when {
                             !adjustable -> R.string.music_position_none
                             pill && measured && !automatic && shown != preference -> R.string.music_pill_limited
+                            positions.pill != pillY -> R.string.music_position_raised
+                            positions.player != cardY -> R.string.music_position_pushed
+                            pill && y < p.sensorBottom && y + p.card > p.sensorTop -> R.string.music_pill_overlap
                             pill -> R.string.music_pill_drag
+                            y < p.sensorBottom && y + p.card > p.sensorTop -> R.string.music_position_overlap
+                            positions.raised >= 0 -> R.string.music_position_raised
                             p.sensorTop == 0 -> R.string.music_position_no_sensor
-                            !p.below() -> R.string.music_position_locked
                             else -> R.string.music_position_drag
                         }), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
                     }
@@ -252,11 +284,17 @@ internal fun PlayerPositionPage(options: LockOptions, pill: Boolean, edit: (Int)
 }
 
 @Composable
-private fun PositionPreview(p: PlayerPlacement, top: Int, dragging: Boolean, measured: Boolean, height: Dp,
-                            player: PlayerPlacement?, playerGap: Int,
+private fun PositionPreview(player: PlayerPlacement, capsule: PlayerPlacement, pill: Boolean,
+                            positions: PlayerPlacement.Arrangement, dragging: Boolean, measured: Boolean, height: Dp,
                             onDrag: (Int) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    val displayed by animateFloatAsState(top.toFloat(), spring(.88f, if (dragging) 1600f else 450f), label = "player top")
+    val p = if (pill) capsule else player
+    val top = if (pill) positions.pill else positions.player
+    val motion = spring<Float>(1f, if (dragging) 1600f else 450f)
+    val cardY by animateFloatAsState(positions.player.toFloat(), motion, label = "player top")
+    val pillY by animateFloatAsState(positions.pill.toFloat(), motion, label = "pill top")
+    val artEnd by animateFloatAsState(positions.artBottom.toFloat(), motion, label = "art bottom")
+    val displayed = if (pill) pillY else cardY
     val current by rememberUpdatedState(top)
     val enabled = p.above() || p.below()
     BoxWithConstraints(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(34.dp))
@@ -286,21 +324,10 @@ private fun PositionPreview(p: PlayerPlacement, top: Int, dragging: Boolean, mea
         if (p.sensorTop > 0) Text(str(R.string.music_position_sensor),
             Modifier.offset(y = fp - 24.dp).width(left), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             color = c.secondary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-        val cardLabel = str(if (player == null) R.string.music_position_card else R.string.music_position_pill)
+        val cardLabel = str(if (pill) R.string.music_position_pill else R.string.music_position_card)
         Box(Modifier.align(Alignment.Center).size(w,h).clip(RoundedCornerShape(w * .14f))
             .border(3.dp,Color(0xff282538),RoundedCornerShape(w * .14f))) {
-            if (player == null) PlayerIllustration(p, displayed, dragging)
-            else {
-                val cardEnd = displayed - 10 * p.density
-                val target = player.top(playerGap)
-                var cardTop = min(target.toFloat(), cardEnd - player.card)
-                // An automatic View player can wrap around the entry icon.
-                // Only switch sides if a raised pill displaced a card from below.
-                if (p.sensorTop > 0 && target >= p.sensorBottom && cardTop < p.sensorBottom + 6 * p.density)
-                    cardTop = min(cardTop, p.sensorTop - player.card - 10 * p.density)
-                PlayerIllustration(player, cardTop, false)
-                PillIllustration(p, displayed, dragging)
-            }
+            PlayerIllustration(player, cardY, !pill && dragging, artEnd, positions.raised)
             if (p.sensorTop > 0) {
                 val sensorSize = h * ((p.sensorBottom-p.sensorTop).toFloat()/p.height)
                 Box(Modifier.align(Alignment.TopCenter).offset(y = fp-start-sensorSize/2)
@@ -309,6 +336,7 @@ private fun PositionPreview(p: PlayerPlacement, top: Int, dragging: Boolean, mea
                         Modifier.fillMaxSize(.72f), tint = Color(0xff422038))
                 }
             }
+            PillIllustration(capsule, pillY, pill && dragging)
         }
         Box(Modifier.align(Alignment.TopEnd).offset(x = (-10).dp,y = center-20.dp)
             .size(40.dp).background(c.primary,CircleShape), contentAlignment = Alignment.Center) {
@@ -356,7 +384,7 @@ private fun PillIllustration(p: PlayerPlacement, top: Float, dragging: Boolean) 
 }
 
 @Composable
-private fun PlayerIllustration(p: PlayerPlacement, y: Float, dragging: Boolean) {
+private fun PlayerIllustration(p: PlayerPlacement, y: Float, dragging: Boolean, artEnd: Float, raised: Int) {
     Canvas(Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
@@ -379,7 +407,16 @@ private fun PlayerIllustration(p: PlayerPlacement, y: Float, dragging: Boolean) 
         capsule(w*.09f,h*.173f,w*.22f,6*unit,lavender.copy(alpha=.75f))
         capsule(w*.335f,h*.173f,w*.09f,6*unit,lavender.copy(alpha=.55f))
         val a = max(h*.20f,p.artTop*h/p.height)
-        val b = min(y*h/p.height-12*unit, if (p.sensorTop>0) h*p.sensorTop/p.height-9*unit else h)
+        val row = if (raised >= 0) raised else p.shortcutTop
+        val b = artEnd * h / p.height
+        if (row >= 0) {
+            val rh = 60 * p.density * h / p.height
+            val cy = row * h / p.height + rh / 2
+            if (p.shortcutTop >= 0) for (side in listOf(.12f, .88f)) {
+                drawCircle(lavender, rh*.39f, Offset(w*side,cy))
+                drawCircle(ink,rh*.12f,Offset(w*side,cy))
+            }
+        }
         val edge = min(w*.78f,b-a)
         if (edge > unit*12) {
             val at = Offset(w*.5f,(a+b)/2)

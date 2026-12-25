@@ -14,7 +14,9 @@ final class PixelArtwork extends View {
     private final TextPaint ink=new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final RectF box=new RectF();
     private final Rect source=new Rect();
-    private final Path corners=new Path();
+    private final Matrix squareMatrix=new Matrix();
+    private Bitmap squareArt;
+    private BitmapShader squareShader,previousShader;
     private RenderNode blur=new RenderNode("Album wash"),oldWash=new RenderNode("Previous album");
     // Only the module's own artwork/lyric drawing commands. Do not record
     // the system player, wallpaper, notifications or credential surface.
@@ -96,6 +98,7 @@ final class PixelArtwork extends View {
     private final SpringDriver pageMotion=new SpringDriver(v -> {page=v;invalidate();});
     private final SpringDriver pressure=new SpringDriver(v -> {touch=v;invalidate();});
     private boolean target,lastLive;
+    private float liveOffset,liveStart;
     private int focus=-1,origin=-1;
     private boolean paired;
     private float spread;
@@ -106,7 +109,7 @@ final class PixelArtwork extends View {
             new float[]{0,.18f,.8f,1},Shader.TileMode.CLAMP);
     private final Shader lyricMask=new LinearGradient(0,0,0,1,
             new int[]{0,0x22ffffff,Color.BLACK,Color.BLACK,0x22ffffff,0},
-            new float[]{0,.083f,.215f,.785f,.917f,1},Shader.TileMode.CLAMP);
+            new float[]{0,.083f,.215f,LyricLayout.FADE_START,.917f,1},Shader.TileMode.CLAMP);
     private final Matrix maskMatrix=new Matrix();
     private final Shader sungMask=new LinearGradient(-1,0,1,0,Color.WHITE,0x88ffffff,Shader.TileMode.CLAMP);
     private final Matrix sungMatrix=new Matrix();
@@ -164,6 +167,9 @@ final class PixelArtwork extends View {
 
     void changeArt(Bitmap old,Bitmap next,long start,int travel) {
         if (old==null || old.isRecycled() || next==null || old!=cached || !blur.hasDisplayList()) return;
+        previousShader=old==squareArt ? squareShader : null;
+        squareArt=null;
+        squareShader=null;
         RenderNode spare=oldWash;
         oldWash=blur; blur=spare;
         cached=null;
@@ -178,6 +184,7 @@ final class PixelArtwork extends View {
     float lyricAmount() { return amount; }
 
     void clearTransition() {
+        previousShader=null;
         if (outgoing!=null) oldWash.discardDisplayList();
         outgoing=null; mix=1; direction=0;
     }
@@ -223,6 +230,10 @@ final class PixelArtwork extends View {
             }
             Bitmap art=host.image;
             boolean album=host.style!=2 && art!=null && !art.isRecycled();
+            if (host.style!=1 || !album || art!=squareArt) {
+                squareArt=null;
+                squareShader=null;
+            }
             if (album) background(c,art,(int)w,(int)h);
             else if (target || amount>0) c.drawColor(host.style==2 ? 0xbb080e17 : 0xff0d121b);
             if (host.entry.scene==null && c.isHardwareAccelerated()) {
@@ -321,27 +332,49 @@ final class PixelArtwork extends View {
     }
 
     private void cover(Canvas c,Bitmap art,float w,float top,float bottom,float opacity,float travel) {
+        if (art.isRecycled() || w<=0 || bottom<=top || opacity<=0) return;
         boolean square=host.style==1;
         CoverWindow window=host.coverWindow;
         window.fit(w,top,bottom,square,host.coverHeight,host.bias);
         float edge=window.edge,x=window.left,y=window.top;
-        float pad=Math.min(art.getWidth(),art.getHeight())*.5f;
-        int dx=art.getWidth()/2,dy=art.getHeight()/2,r=(int)pad;
-        source.set(dx-r,dy-r,dx+r,dy+r);
+        if (!Float.isFinite(edge) || edge<=0) return;
+        int side=Math.min(art.getWidth(),art.getHeight());
+        int left=(art.getWidth()-side)/2, upper=(art.getHeight()-side)/2;
+        source.set(left,upper,left+side,upper+side);
         box.set(x,y,x+edge,y+edge);
         paint.setAlpha(Math.round(255*opacity*(1-amount)*(1-shadeFade)*PixelMotion.range(host.motion.open,.01f,.59f)));
-        int save=c.save();
         if (square) {
-            corners.reset();
-            float corner=Math.min(34*dp,edge*.103f);
-            corners.addRoundRect(box,corner,corner,Path.Direction.CW);
-            c.clipPath(corners);
-            // Pan within a fixed mask. Overscan keeps both edges covered.
-            float overscan=Math.abs(travel)*edge*.085f;
-            box.inset(-overscan,-overscan);
-            box.offset(travel*edge*.08f,0);
-            c.drawBitmap(art,source,box,paint);
-        } else {
+            // Draw the rounded bitmap in one pass, without a per-frame path clip.
+            // The mask stays still while the texture pans between tracks.
+            try {
+                BitmapShader shader;
+                if (art==outgoing) {
+                    if (previousShader==null) previousShader=new BitmapShader(art,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+                    shader=previousShader;
+                } else {
+                    if (squareArt!=art) {
+                        squareShader=new BitmapShader(art,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+                        squareArt=art;
+                    }
+                    shader=squareShader;
+                }
+                float overscan=Math.abs(travel)*edge*.085f;
+                float scale=(edge+2*overscan)/side;
+                squareMatrix.setScale(scale,scale);
+                squareMatrix.postTranslate(x-overscan+travel*edge*.08f-left*scale,y-overscan-upper*scale);
+                shader.setLocalMatrix(squareMatrix);
+                paint.setShader(shader);
+                float corner=Math.min(34*dp,edge*.103f);
+                c.drawRoundRect(box,corner,corner,paint);
+            } catch (RuntimeException unavailable) {
+                paint.setShader(null);
+                if (squareFallback==null) squareFallback=unavailable.getClass().getSimpleName();
+                if (!art.isRecycled()) c.drawBitmap(art,source,box,paint);
+            } finally { paint.setShader(null); }
+            return;
+        }
+        int save=c.save();
+        try {
             // Fade inside the visible area even when the vertical bias crops the bitmap.
             float start=window.start,end=window.end;
             c.clipRect(0,start,w,end);
@@ -349,9 +382,10 @@ final class PixelArtwork extends View {
             c.drawBitmap(art,source,box,paint);
             mask(coverMask,start,end);
             c.drawRect(box,fade);
-        }
-        c.restoreToCount(save);
+        } finally { c.restoreToCount(save); }
     }
+
+    String squareFallback;
 
     private boolean lyrics(Canvas c,float w,float a,float b,long now) {
         boolean drawn=false;
@@ -383,6 +417,7 @@ final class PixelArtwork extends View {
         paired=pair;
         if (index!=focus) {
             origin=focus;
+            liveStart=liveOffset;
             if (focus>=0 && index>=0 && Math.abs(focus-index)==1) {
                 follow.move(position,index,MotionSpring.LYRIC,false,0,0);
             } else {
@@ -403,11 +438,11 @@ final class PixelArtwork extends View {
             current=Math.min(current,(height-gap*spread)/((1+spread)*lineHeight));
         }
         float font=Math.max(current,other);
-        int radius=Math.min(RADIUS,2+(int)Math.ceil((height*.5f+font)/(other*lineHeight+gap)));
+        int radius=LyricLayout.radius(height,font,other*lineHeight+gap,live,RADIUS);
         float emphasis=Math.max(Math.min(origin,index),Math.min(Math.max(origin,index),position));
         // Extra height above and below each center. Interpolate the anchor
         // as the focus moves, so an incoming double line has room to settle.
-        float extra=0;
+        float extra=0,historyHeight=0,activeHeight=current*lineHeight;
         boolean wrap=height>=font*(lineHeight+1.2f) && spread==0 && !pair;
         for (int i=index-radius;i<=index+radius;i++) {
             int slot=Math.floorMod(i,wraps.length);
@@ -415,8 +450,17 @@ final class PixelArtwork extends View {
             if (item==null) wraps[slot]=item=new Wrap();
             item.measure(ink,host.resolver.text(i),font,wrap?w-52*dp:Float.MAX_VALUE);
             float add=item.second==null ? 0 : font*1.14f;
+            if (live && i<index && !item.value.isEmpty()) historyHeight+=other*lineHeight+gap+add;
+            if (i==index) activeHeight+=add;
             extensions[i-index+radius]=extra+add*.5f;
             extra+=add;
+        }
+        if (live) {
+            float goal=LyricLayout.liveOffset(height,historyHeight,activeHeight);
+            // Follow the same spring as the rows as the history fills or wraps.
+            float progress=origin>=0 && index==origin+1 ? emphasis-origin : 1;
+            liveOffset=liveStart+(goal-liveStart)*progress;
+            center+=liveOffset;
         }
         float anchor=Math.max(0,Math.min(2*radius-.001f,position-index+radius));
         int near=(int)anchor;

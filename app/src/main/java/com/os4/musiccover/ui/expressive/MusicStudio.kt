@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.os4.musiccover.BuildConfig
+import com.os4.musiccover.PlayerExclusions
 import com.os4.musiccover.R
 import com.os4.musiccover.app.LocaleHelper
 import com.os4.musiccover.app.LsposedService
@@ -71,20 +72,23 @@ internal data class LockOptions(
     val enabled: Boolean = true, val cover: Boolean = true, val style: Int = 0, val coverChoice: Int = 0,
     val bias: Float = .34f, val coverHeight: Float = 1f, val clock: Boolean = true, val compact: Boolean = true, val lyrics: Boolean = true,
     val fullShade: Boolean = false, val fingerprint: Int = 0, val playerGap: Int = -1,
-    val pillGap: Int = -1, val scrollTitle: Boolean = true,
+    val pillGap: Int = -1, val pillFirst: Boolean = false, val scrollTitle: Boolean = true,
     val keep: Boolean = true, val translate: Boolean = true, val online: Boolean = false,
     val gap: Int = 22, val seconds: Int = 0, val sweep: Boolean = true, val duet: Boolean = true,
     val align: Int = 0, val size: Float = 25f, val neighborSize: Float = surroundingDefault(size),
+    val excludedPlayers: Set<String> = emptySet(),
 ) {
-    fun resetDisplay() = LockOptions(enabled = enabled, online = online)
+    fun resetDisplay() = LockOptions(enabled = enabled, online = online, excludedPlayers = excludedPlayers)
 
     fun write(prefs: SharedPreferences, remote: Boolean) = prefs.edit()
         .putBoolean(if (remote) "enabled" else "lock_enabled", enabled)
         .putBoolean(if (remote) "online" else "lock_online", online)
+        .putString(PlayerExclusions.KEY, PlayerExclusions.encode(excludedPlayers))
         .putInt("cover_choice", coverChoice)
         .putFloat("cover_height", coverHeight)
         .putInt("player_gap_dp", playerGap)
         .putInt("pill_gap_dp", pillGap)
+        .putBoolean("pill_position_first", pillFirst)
         .putBoolean("scroll_title", scrollTitle)
         .putBoolean("notification_full_shade", fullShade)
         .putInt("fingerprint_style", fingerprint)
@@ -104,10 +108,12 @@ internal data class LockOptions(
             val current = p.getFloat("size", 25f).coerceIn(18f, 36f)
             return LockOptions(
                 enabled = p.getBoolean("lock_enabled", true),
+                excludedPlayers = PlayerExclusions.decode(p.getString(PlayerExclusions.KEY, "")),
                 coverChoice = p.getInt("cover_choice", 0),
                 coverHeight = p.getFloat("cover_height", 1f).takeIf { it.isFinite() }?.coerceIn(.5f, 1f) ?: 1f,
                 playerGap = p.getInt("player_gap_dp", -1).takeIf { it in 0..4096 } ?: -1,
                 pillGap = p.getInt("pill_gap_dp", -1).takeIf { it in 0..4096 } ?: -1,
+                pillFirst = p.getBoolean("pill_position_first", false),
                 scrollTitle = p.getBoolean("scroll_title", true),
                 fullShade = p.getBoolean("notification_full_shade", false),
                 fingerprint = p.getInt("fingerprint_style", 0).takeIf { it in 0..2 } ?: 0,
@@ -127,7 +133,7 @@ internal data class LockOptions(
 }
 
 private enum class Sheet { COVER, FINGERPRINT, NOTIFICATIONS, HOLD, THEME, LANGUAGE, HELP, RESET, NETWORK, RESTART, DIAGNOSTICS }
-private enum class StudioPage { HOME, STYLE, PROVIDERS, ABOUT, PLAYER, PILL }
+private enum class StudioPage { HOME, STYLE, PROVIDERS, ABOUT, PLAYER, PILL, EXCLUSIONS }
 
 internal fun MotionScheme.pageMotion(forward: Boolean): ContentTransform {
     val sign = if (forward) 1 else -1
@@ -244,10 +250,16 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                 ProjectAbout(::home)
             } else if (destination == StudioPage.PROVIDERS) {
                 LyricProviders(::home)
+            } else if (destination == StudioPage.EXCLUSIONS) {
+                ExcludedAppsPage(options.excludedPlayers, { pkg, checked ->
+                    val current = options.excludedPlayers
+                    edit(options.copy(excludedPlayers = if (checked) current + pkg else current - pkg))
+                }, ::home, sync == Sync.FAILED, { retry++ })
             } else if (destination == StudioPage.PLAYER || destination == StudioPage.PILL) {
                 val pill = destination == StudioPage.PILL
                 PlayerPositionPage(options, pill, {
-                    edit(if (pill) options.copy(pillGap = it) else options.copy(playerGap = it))
+                    edit(if (pill) options.copy(pillGap = it, pillFirst = it >= 0)
+                         else options.copy(playerGap = it, pillFirst = false))
                 }, ::home, check, sync == Sync.FAILED, { retry++ })
             } else if (destination == StudioPage.STYLE) {
                 LyricStylePage(options, ::edit, sync, { retry++ }, ::home)
@@ -328,6 +340,11 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                                 LinkRow(R.string.music_album, Icons.Rounded.Album,
                                     value = str(if (s.cover) coverLabels[s.style] else R.string.music_off)) {
                                     sheet = Sheet.COVER
+                                }
+                                LinkRow(R.string.excluded_apps, Icons.Rounded.Apps,
+                                    value = if (s.excludedPlayers.isEmpty()) str(R.string.excluded_none)
+                                        else str(R.string.excluded_count, s.excludedPlayers.size)) {
+                                    page = StudioPage.EXCLUSIONS
                                 }
                                 Setting(R.string.music_clock, Icons.Rounded.Schedule, s.clock) {
                                     edit(s.copy(clock = it))

@@ -2,6 +2,22 @@ package com.os4.musiccover.pixel;
 
 /** Sizes depend on focus only. Line length affects horizontal scrolling, never typography. */
 final class LyricLayout {
+    static final float FADE_START=.785f;
+
+    // Live rows may use the whole region above the lowered focus, including
+    // an extra row during a spring. Keep the symmetric window for timelines.
+    static int radius(float height,float font,float step,boolean live,int limit) {
+        float above=height*(live ? FADE_START : .5f);
+        return Math.min(limit,2+(int)Math.ceil((above+font)/step));
+    }
+
+    // Live metadata has history but no upcoming rows. Center the available block
+    // while keeping the active row (including any translation) above the fade.
+    static float liveOffset(float height,float historyHeight,float activeHeight) {
+        float room=height*(FADE_START-.5f)-activeHeight*.5f;
+        return Math.max(0,Math.min(historyHeight*.5f,room));
+    }
+
     // Both covers fade into the full-screen lyric wash using the same page transition.
     static float backdropWeight(boolean square,float progress) {
         float cover=square?.36f:.82f;
