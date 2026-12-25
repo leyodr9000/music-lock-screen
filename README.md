@@ -1,6 +1,10 @@
 ![音乐锁屏 · Music Lock Screen](docs/images/banner.png)
 
-**音乐锁屏（Music Lock Screen）** 是基于 [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 修改的 LSPosed 模块。在锁屏上轻点专辑封面即可切换滚动歌词，保留系统播放器的控制按钮和手势。
+**音乐锁屏（Music Lock Screen）** 是一款 LSPosed 模块。轻点锁屏上的专辑封面，就能在大封面和滚动歌词之间切换。时钟和播放控件随封面换色，系统原有的播放按钮和手势照常可用。
+
+- **正式版**　PixelOS 17 已通过真机测试。原生 Pixel 的 Android 16、17 为实验性支持。
+- **开发版**　已在 LineageOS 24.0（Android 17）真机测试。原生 Pixel 的 Android 18 Beta 仍在实验适配中。
+- **使用条件**　需要 Root 和支持 API 102 的 LSPosed。查看[各系统的功能与限制](#设备支持)。
 
 [下载 0.2.0 正式版](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.0) · [安装与更新](#安装与更新) · [歌词与提供器](#歌词与提供器) · [问题反馈](#反馈)
 
@@ -16,13 +20,15 @@
 
 ## 设备支持
 
-**从 RC.29 起，同一个 APK 也可在原生 Pixel Android 16 上试用。** 模块根据系统界面（SystemUI）自动选择适配方式。
+同一个 APK 会根据系统界面（SystemUI）自动选择适配方式。不同机型和系统版本的效果可能有所差异。
 
 | 系统 | 适配情况 | 收起音乐后 |
 | --- | --- | --- |
 | 原生 Pixel Android 16（View） | RC.29 起实验性支持。已核对一份 API 36 的 SystemUI，尚待真机验证 | 尝试显示迷你播放胶囊 |
 | PixelOS 17（View） | 已在真机测试封面、歌词、时钟与快捷方式取色、通知动画 | 默认显示迷你播放胶囊，可在设置中关闭 |
 | 原生 Pixel Android 17（Scene） | 测试性支持。Pixel 10 Pro 已收到封面显示和再次亮屏恢复的真机反馈，其他机型及系统版本仍需验证 | RC.33 起尝试显示迷你播放胶囊，无法移动卡片时保留原生播放卡 |
+| LineageOS 24.0（Android 17，View） | 开发版已在一台真机测试卡片位置、半屏通知取色和多播放器切换 | 支持迷你播放胶囊 |
+| 原生 Pixel Android 18 Beta（Scene） | 开发版实验适配，尚待真机验证 | 仅在确认锁屏播放器且可移动时启用胶囊 |
 
 RC.38 起，Android 16 和 17 会根据指纹、导航栏和底部控件的位置判断能否将播放器下移，给封面留出更多空间。没有足够空间时沿用原来的布局。折叠屏和平板会根据系统播放卡所在的列安排封面和歌词。参见 [Pixel 机型、内外屏尺寸和验证范围](docs/pixel-displays.md)。
 
@@ -131,4 +137,4 @@ Windows 使用 `gradlew.bat`。APK 位于 `app/build/outputs/apk/debug/`。更�
 
 ## 许可与致谢
 
-本项目按 [GNU AGPL v3](LICENSE) 分发。保留上游 [NOTICE](NOTICE) 和第三方许可。感谢 [zyl6932](https://github.com/zyl6932) 及原项目贡献者。修改说明见 [MD3E.md](MD3E.md)。
+本项目基于 [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 修改，按 [GNU AGPL v3](LICENSE) 分发。保留上游 [NOTICE](NOTICE) 和第三方许可。感谢 [zyl6932](https://github.com/zyl6932) 及原项目贡献者。修改说明见 [MD3E.md](MD3E.md)。
