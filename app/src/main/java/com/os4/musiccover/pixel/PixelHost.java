@@ -1020,10 +1020,17 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             dock.bindArtist(show && !changingPlayer() && !motion.sliding && song.equals(preferred) ? title : null);
             dock.tonePlayer(show ? nativeCard : null);
             boolean art=style!=2 && image!=null;
-            reportState(show,art || hasWords());
+            boolean wordsAvailable=hasWords();
+            // resetTrack() disarms this on a session or centered page change.
+            boolean lyricsOnly=show && entry.scene==null && style==2 && lyrics && !wallpaper
+                    && !motion.sliding && !changingPlayer() && active!=null && playback!=null;
+            if (track.updateLyricLayout(lyricsOnly,wordsAvailable,resolver.loading(),SystemClock.uptimeMillis()))
+                root.postInvalidateDelayed(TrackChange.WAIT_MS);
+            boolean content=art || wordsAvailable || track.holdingLyricLayout();
+            reportState(show,content);
             if (!show) fingerDown=false;
-            boolean stage=show && (motion.open>0 || !wallpaper) && (art || hasWords());
-            boolean miniPage=compact() && (art || hasWords());
+            boolean stage=show && (motion.open>0 || !wallpaper) && content;
+            boolean miniPage=compact() && content;
             boolean compact=show && miniPage;
             boolean compactGap=returningToMini(miniPage,compact);
             boolean miniWaking=entry.scene!=null && miniWake.frame(enabled && miniPage && active!=null
@@ -1119,7 +1126,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             dock.tintShelf(show && (stage || compact && entry.scene!=null) && image!=null);
             boolean pending=entry.scene!=null && !changingPlayer() && (stage || compact) && entry.scene.canMove()
                     && motion.exit==0 && Math.abs(sceneGoal-entry.scene.applied())>2;
-            coverSwitch.bind(show && !compact && !leaving && (art || hasWords()) && !(pending && !dock.movingRows()),!wallpaper);
+            coverSwitch.bind(show && !compact && !leaving && content && !(pending && !dock.movingRows()),!wallpaper);
             if (pending) root.postInvalidateOnAnimation();
             if (stage) {
                 if (motion.exit>0 || albumSwipe.alpha<1)
@@ -1226,7 +1233,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     boolean measured,shiftedSmart,wordsPage,wallpaper,fingerDown;
 
     boolean words() {
-        return lyrics && (wordsPage || (style==2 || image==null) && hasWords());
+        return lyrics && (wordsPage || track.holdingLyricLayout() || (style==2 || image==null) && hasWords());
     }
 
     // Only shift a standalone media row. Leave real notifications at their platform positions.

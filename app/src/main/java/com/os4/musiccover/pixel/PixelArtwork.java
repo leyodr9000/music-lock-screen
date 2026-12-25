@@ -293,8 +293,11 @@ final class PixelArtwork extends View {
                 if (report) host.resolver.frame(drawn ? "drawn" : "no-visible-line");
             } else if (target) {
                 if (report) host.resolver.frame(host.resolver.loading() ? "waiting" : "empty");
-                String message=host.resolver.loading() ? host.text.loading : host.text.empty;
-                text(c,w,message,(a+b)/2,17*dp,.72f*amount*(1-shadeFade),false,-1,host.align);
+                // Avoid flashing a loading message between two wallpaper lyric frames.
+                if (!host.track.holdingLyricLayout()) {
+                    String message=host.resolver.loading() ? host.text.loading : host.text.empty;
+                    text(c,w,message,(a+b)/2,17*dp,.72f*amount*(1-shadeFade),false,-1,host.align);
+                }
             }
             c.restoreToCount(saved);
         }

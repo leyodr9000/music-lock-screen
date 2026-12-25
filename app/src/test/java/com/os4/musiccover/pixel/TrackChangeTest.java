@@ -47,4 +47,62 @@ public class TrackChangeTest {
         assertFalse(change.pending());
         assertEquals(0,change.takeDirection(150));
     }
+
+    @Test public void wallpaperKeepsLayoutAcrossRepeatedTrackLookups() {
+        assertFalse(change.updateLyricLayout(true,true,false,0));
+        long now=100;
+        for (int gap:new int[]{218,203,205}) {
+            assertTrue(change.updateLyricLayout(true,false,true,now));
+            assertTrue(change.holdingLyricLayout());
+            change.ready(); // SystemUI binds its title before the lyrics arrive.
+            assertFalse(change.updateLyricLayout(true,false,true,now+gap-1));
+            assertTrue(change.holdingLyricLayout());
+            assertFalse(change.updateLyricLayout(true,true,false,now+gap));
+            assertFalse(change.holdingLyricLayout());
+            now+=1000;
+        }
+    }
+
+    @Test public void initialLookupAndEmptyResultDoNotReserveTheLayout() {
+        change.updateLyricLayout(true,false,true,5);
+        assertFalse(change.holdingLyricLayout());
+        change.updateLyricLayout(true,true,false,100);
+        change.updateLyricLayout(true,false,true,200);
+        assertTrue(change.holdingLyricLayout());
+        change.updateLyricLayout(true,false,false,400);
+        assertFalse(change.holdingLyricLayout());
+        change.updateLyricLayout(true,false,true,500);
+        assertFalse(change.holdingLyricLayout());
+    }
+
+    @Test public void lyricTimeoutCannotBeExtendedByPlaybackCallbacks() {
+        change.updateLyricLayout(true,true,false,10);
+        assertTrue(change.updateLyricLayout(true,false,true,100));
+        long end=100+TrackChange.WAIT_MS;
+        assertFalse(change.updateLyricLayout(true,false,true,end-1));
+        assertTrue(change.holdingLyricLayout());
+        assertFalse(change.updateLyricLayout(true,false,true,end));
+        assertFalse(change.holdingLyricLayout());
+        assertFalse(change.updateLyricLayout(true,false,true,end+500));
+        assertFalse(change.holdingLyricLayout());
+    }
+
+    @Test public void sessionPageAndVisibilityChangesDisarmLyricWait() {
+        change.updateLyricLayout(true,true,false,10);
+        change.reset();
+        change.updateLyricLayout(true,false,true,20);
+        assertFalse(change.holdingLyricLayout());
+        change.updateLyricLayout(true,true,false,30);
+        change.updateLyricLayout(true,false,true,40);
+        assertTrue(change.holdingLyricLayout());
+        change.reset();
+        assertFalse(change.holdingLyricLayout());
+        change.updateLyricLayout(true,true,false,50);
+        change.updateLyricLayout(true,false,true,60);
+        change.updateLyricLayout(false,false,true,70);
+        assertFalse(change.holdingLyricLayout());
+        change.updateLyricLayout(false,true,false,80);
+        change.updateLyricLayout(true,false,true,90);
+        assertFalse(change.holdingLyricLayout());
+    }
 }
