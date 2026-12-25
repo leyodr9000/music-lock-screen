@@ -1,5 +1,7 @@
 package com.os4.musiccover.pixel;
 
+import com.os4.musiccover.SystemColors;
+
 import android.graphics.*;
 import android.media.session.PlaybackState;
 import android.text.TextPaint;
@@ -118,7 +120,7 @@ final class MiniPlayer extends View {
         if (!has && notifications) select(false);
         boolean active=host.playback!=null && host.playback.getState()==PlaybackState.STATE_PLAYING;
         if (getVisibility()!=VISIBLE || available!=has || art!=host.image || playing!=active
-                || !host.song.equals(song) || !host.artist.equals(artist) || badge!=host.dock.palette.badge) {
+                || !host.song.equals(song) || !host.artist.equals(artist) || badge!=host.dock.palette.controls(SystemColors.PILL).badge) {
             boolean shown=getVisibility()==VISIBLE && !blending && park;
             if (!shown || !host.song.equals(song) || !host.artist.equals(artist)) titleScroll.reset();
             if (shown && (!host.song.equals(song) || !host.artist.equals(artist) || host.tileChanged(art))) {
@@ -129,7 +131,7 @@ final class MiniPlayer extends View {
             if (!shown) { playback.cancel();icon=active?1:0; }
             else if (playing!=active) playback.to(icon,active?1:0,MotionSpring.DEFAULT);
             available=has; art=host.image; playing=active; song=host.song; artist=host.artist;
-            badge=host.dock.palette.badge;
+            badge=host.dock.palette.controls(SystemColors.PILL).badge;
             describe();
             invalidate();
         }
@@ -317,7 +319,7 @@ final class MiniPlayer extends View {
         c.drawText(label,x,y-(paint.ascent()+paint.descent())*.5f,paint);
     }
 
-    private void drawNotificationPage(Canvas c,float w,DockPalette colors) {
+    private void drawNotificationPage(Canvas c,float w,DockColors colors) {
         float t=ShadeMotion.curve(host.dock.miniRowsProgress(),.04f,.96f);
         float lift=(float)Math.sin(t*Math.PI);
         c.save();
@@ -370,7 +372,7 @@ final class MiniPlayer extends View {
         text(c,value,57,y,14,width,color,true);
     }
 
-    private void drawTrack(Canvas c,DockPalette colors,float w,Bitmap bitmap,String title,
+    private void drawTrack(Canvas c,DockColors colors,float w,Bitmap bitmap,String title,
                            String subtitle,float opacity,float dy) {
         int alpha=Math.round(255*opacity);
         if (alpha==0) return;
@@ -394,7 +396,7 @@ final class MiniPlayer extends View {
 
     @Override protected void onDraw(Canvas c) {
         draws++;
-        DockPalette colors=host.dock.palette;
+        DockColors colors=host.dock.palette.controls(SystemColors.PILL);
         float w=getWidth()/dp;
         c.scale(dp,dp);
         float t=Math.min(1,Math.max(0,page));

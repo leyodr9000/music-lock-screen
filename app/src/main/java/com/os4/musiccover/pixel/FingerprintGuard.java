@@ -97,7 +97,8 @@ final class FingerprintGuard extends View {
     }
     boolean stock() { return "stock".equals(state); }
     boolean tintBackground(boolean albumTint) {
-        return FingerprintStyle.tintBackground(state,mode,albumTint) && !maskedBg;
+        return FingerprintStyle.tintBackground(state,mode,albumTint) && !maskedBg
+                && !FingerprintStyle.keepColor(host.systemColors,icon);
     }
     // Only reclaim label space for the style actually applied.
     int labelMode() {
@@ -162,7 +163,7 @@ final class FingerprintGuard extends View {
     void credential() {
         disable();
         prepare(true,true);
-        tintIcon(mode==1,host.dock.palette.badge,1);
+        tintIcon(mode==1,host.dock.palette.current.badge,1);
     }
 
     void prewarm(boolean interactive) {
@@ -201,7 +202,8 @@ final class FingerprintGuard extends View {
         mode=next;
         // Only the layer masks depend on expansion. PixelHost passes the same
         // album tint to the exposed glyph, its disc and the shortcuts.
-        tintableIcon=shown && FingerprintStyle.canTintIcon(state,mode,icon);
+        boolean keep=FingerprintStyle.keepColor(host.systemColors,icon);
+        tintableIcon=shown && !keep && FingerprintStyle.canTintIcon(state,mode,icon);
         if (!tintableIcon) clearIconTint();
         if (mode!=0 && bg.getTransitionAlpha()==1) {
             bg.setTransitionAlpha(0);
@@ -211,7 +213,7 @@ final class FingerprintGuard extends View {
             fg.setTransitionAlpha(0);
             maskedFg=true;
         }
-        if (!stock() || mode!=0) host.dock.palette.clearFingerprint();
+        if (keep || !stock() || mode!=0) host.dock.palette.clearFingerprint();
     }
 
     void place() {

@@ -2,8 +2,23 @@ package com.os4.musiccover.ui.expressive
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.os4.musiccover.SystemColors
 
 class LockOptionsTest {
+    @Test fun legacyClockAndAllColorCombinationsRoundTrip() {
+        assertEquals(0, LockOptions().colorScope)
+        assertEquals(SystemColors.CLOCK, LockOptions(clock = false).colorScope)
+        for (mask in 0..SystemColors.ALL) {
+            val choice = LockOptions(fingerprint = 1).withColorScope(mask)
+            assertEquals(mask, choice.colorScope)
+            assertEquals(mask and SystemColors.CLOCK == 0, choice.clock)
+            assertEquals(0, choice.systemColors and SystemColors.CLOCK)
+            assertEquals(1, choice.fingerprint)
+            assertEquals(mask, choice.copy(compact = false, lyrics = false).colorScope)
+            assertEquals(0, choice.resetDisplay().colorScope)
+        }
+    }
+
     @Test fun exclusionsStartEmptyAndSurviveDisplayChanges() {
         val fresh = LockOptions()
         assertTrue(fresh.excludedPlayers.isEmpty())

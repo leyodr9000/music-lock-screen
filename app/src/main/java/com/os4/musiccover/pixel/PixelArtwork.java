@@ -163,6 +163,7 @@ final class PixelArtwork extends View {
     @Override protected void onConfigurationChanged(android.content.res.Configuration configuration) {
         super.onConfigurationChanged(configuration);
         host.updateLanguage(configuration);
+        host.dock.palette.refreshSystem();
     }
 
     void changeArt(Bitmap old,Bitmap next,long start,int travel) {

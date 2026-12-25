@@ -1,5 +1,7 @@
 package com.os4.musiccover.pixel;
 
+import com.os4.musiccover.SystemColors;
+
 import com.os4.musiccover.Gen;
 import com.os4.musiccover.PlayerExclusions;
 import com.os4.musiccover.PlayerPlacement;
@@ -69,6 +71,8 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     final PixelDock dock;
     final FingerprintGuard guard;
     int fingerprintStyle;
+    int systemColors;
+    boolean keepColor(int part) { return (systemColors&part)!=0; }
     final CoverSwitch coverSwitch;
     final MiniPlayer mini;
     boolean compactEnabled, fullShade, scrollTitle=true;
@@ -211,6 +215,12 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             compactEnabled=compactRequested && (entry.scene==null || entry.scene.canMove());
             int requested=prefs.getInt("fingerprint_style",0);
             fingerprintStyle=requested==1 || requested==2 ? requested : 0;
+            int colors=SystemColors.fromSaved(prefs.getInt(SystemColors.KEY,0),prefs.getBoolean(SystemColors.SPLIT,false));
+            if (colors!=systemColors) {
+                systemColors=colors;
+                dock.palette.refreshSystem();
+                root.invalidate();
+            }
             albumClock=prefs.getBoolean("lyric_clock",true);
             gap=Math.max(4,Math.min(48,prefs.getInt("lyric_gap",22)));
             holdSeconds=Math.max(0,Math.min(1800,prefs.getInt("lyric_seconds",0)));
@@ -1018,7 +1028,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
                         +" wakeFrames="+wakeFrames+" gate="+(show?"ready":sceneReason));
             }
             dock.bindArtist(show && !changingPlayer() && !motion.sliding && song.equals(preferred) ? title : null);
-            dock.tonePlayer(show ? nativeCard : null);
+            dock.tonePlayer(show && !keepColor(SystemColors.PLAYER) ? nativeCard : null);
             boolean art=style!=2 && image!=null;
             boolean wordsAvailable=hasWords();
             // resetTrack() disarms this on a session or centered page change.
@@ -1113,7 +1123,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
                 if (show || returning) dock.palette.frame();
                 boolean tint=DockColors.tintShortcuts(albumPage || stage && motion.open>0,art,pull);
                 // During a credential transition the guard owns the held icon.
-                if (show || returning) guard.tintIcon(tint,dock.palette.badge,transition.amount);
+                if (show || returning) guard.tintIcon(tint,dock.palette.current.badge,transition.amount);
                 dock.palette.bindFingerprint(tint);
                 dock.tintShortcuts(tint);
                 if (entry.scene!=null) dock.sceneColors(tint,stage && art && stageBottom>stageTop);
@@ -1121,9 +1131,9 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             }
             if (entry.scene==null) {
                 mini.fadeCard(switching || compact && transition.amount<1);
-                dock.coverBackground(stage && art);
+                dock.coverBackground(stage && art && !keepColor(SystemColors.PLAYER));
             }
-            dock.tintShelf(show && (stage || compact && entry.scene!=null) && image!=null);
+            dock.tintShelf(!keepColor(SystemColors.SHELF) && show && (stage || compact && entry.scene!=null) && image!=null);
             boolean pending=entry.scene!=null && !changingPlayer() && (stage || compact) && entry.scene.canMove()
                     && motion.exit==0 && Math.abs(sceneGoal-entry.scene.applied())>2;
             coverSwitch.bind(show && !compact && !leaving && content && !(pending && !dock.movingRows()),!wallpaper);

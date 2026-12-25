@@ -1,5 +1,7 @@
 package com.os4.musiccover.pixel;
 
+import com.os4.musiccover.SystemColors;
+
 import android.graphics.*;
 import android.view.*;
 import android.widget.*;
@@ -56,8 +58,8 @@ final class CoverSwitch extends View {
         setClickable(!host.changingPlayer());
         if (opacity<=0) { setVisibility(INVISIBLE); return; }
         setAlpha(opacity);
-        if (lastBadge!=host.dock.palette.badge) {
-            lastBadge=host.dock.palette.badge;
+        if (lastBadge!=host.dock.palette.controls(SystemColors.SWITCH).badge) {
+            lastBadge=host.dock.palette.controls(SystemColors.SWITCH).badge;
             invalidate();
         }
         if (scene) {
@@ -91,7 +93,7 @@ final class CoverSwitch extends View {
         boolean scene=host.entry.scene!=null;
         if (scene) c.scale(compact,compact,0,22);
         paint.setStyle(Paint.Style.FILL);
-        DockPalette palette=host.dock.palette;
+        DockColors palette=host.dock.palette.controls(SystemColors.SWITCH);
         int surface=palette.badge;
         paint.setColor(DockColors.blend(surface,0xff25304a,.16f*Math.max(0,press)));
         c.drawRoundRect(2,10,71,34,12-5*press,12-5*press,paint);

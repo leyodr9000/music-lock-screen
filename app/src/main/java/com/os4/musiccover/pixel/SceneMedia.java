@@ -107,6 +107,22 @@ final class SceneMedia {
 
     boolean locationOnly() { return behavior==null; }
 
+    // Reuse the host's Compose coordinate methods. A shortcut can change sides
+    // after rotation or a locale change without being recomposed.
+    Object observeShortcut(Object modifier,Object callback) throws ReflectiveOperationException {
+        return positioned.invoke(null,modifier,callback);
+    }
+
+    float shortcutCenter(Object coordinates) {
+        try {
+            Object rect=bounds.invoke(null,coordinates,false);
+            float a=left.getFloat(rect), b=right.getFloat(rect);
+            return b>a ? (a+b)/2 : Float.NaN;
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            return Float.NaN;
+        }
+    }
+
     // Recomposition can leave an outgoing keyguard and a new one alive together.
     // Never let a late visibility/position callback overwrite another card's binding.
     private final class Slot {

@@ -1,5 +1,7 @@
 package com.os4.musiccover.pixel;
 
+import com.os4.musiccover.SystemColors;
+
 import android.graphics.*;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.*;
@@ -14,11 +16,15 @@ final class SceneColors {
     private final Class<?> function;
     private final Object unit;
     final Filter art,buttons;
+    private final SceneMedia scene;
+    private int keptSides;
+    private float middle;
     private SceneLayer.Binding shortcuts;
     private Method then;
     private Object prefix;
 
-    SceneColors(ClassLoader loader) throws Exception {
+    SceneColors(ClassLoader loader,SceneMedia scene) throws Exception {
+        this.scene=scene;
         function=loader.loadClass("kotlin.jvm.functions.Function1");
         unit=loader.loadClass("kotlin.Unit").getField("INSTANCE").get(null);
         decorate=loader.loadClass("androidx.compose.ui.draw.DrawModifierKt").getDeclaredMethod(
@@ -72,15 +78,44 @@ final class SceneColors {
 
         Filter() throws Exception {
             revision=state.newInstance(0f);
-            block=Proxy.newProxyInstance(function.getClassLoader(),new Class<?>[]{function},(p,m,args)->{
+            block=callback(scope -> render(scope,Float.NaN));
+        }
+
+        private interface Action { void run(Object value) throws Throwable; }
+
+        private Object callback(Action action) {
+            return Proxy.newProxyInstance(function.getClassLoader(),new Class<?>[]{function},(p,m,args)->{
                 switch (m.getName()) {
                     case "hashCode": return System.identityHashCode(p);
                     case "equals": return p==args[0];
                     case "toString": return "MusicLockScreenColor";
-                    case "invoke": render(args[0]); return unit;
+                    case "invoke": action.run(args[0]); return unit;
                     default: return null;
                 }
             });
+        }
+
+        // Compose may pass the very same Modifier to both shortcuts. Keep the
+        // measured position on each decoration, never on that shared Modifier.
+        private final class Shortcut {
+            float x=Float.NaN;
+            void placed(Object coordinates) {
+                float next=scene.shortcutCenter(coordinates);
+                boolean changed=SystemColors.keepShortcut(keptSides,x,middle)
+                        !=SystemColors.keepShortcut(keptSides,next,middle);
+                x=next;
+                if (changed && weight>0) invalidate();
+            }
+            Object wrap(Object source) throws ReflectiveOperationException {
+                Object placed=scene.observeShortcut(source,callback(this::placed));
+                Object result=decorate.invoke(null,placed,callback(scope -> render(scope,x)));
+                return prefix==null ? result : then.invoke(prefix,result);
+            }
+        }
+
+        private void invalidate() {
+            try { write.invoke(revision,(float)++generation); }
+            catch (ReflectiveOperationException | RuntimeException ignored) { failed=true; }
         }
 
         Object[] wrap(List<?> args,int index) {
@@ -89,9 +124,8 @@ final class SceneColors {
             try {
                 Object wrapped=result.get();
                 if (source==wrapped) return null;
-                if (last.get()!=source || wrapped==null) {
-                    wrapped=decorate.invoke(null,source,block);
-                    if (this==buttons && prefix!=null) wrapped=then.invoke(prefix,wrapped);
+                if (this==buttons || last.get()!=source || wrapped==null) {
+                    wrapped=this==buttons ? new Shortcut().wrap(source) : decorate.invoke(null,source,block);
                     last=new WeakReference<>(source);
                     result=new WeakReference<>(wrapped);
                 }
@@ -102,12 +136,12 @@ final class SceneColors {
             } catch (Throwable t) { failed=true; return null; }
         }
 
-        private void render(Object scope) throws Throwable {
+        private void render(Object scope,float x) throws Throwable {
             int save=-1;
             Canvas c=null;
             try {
                 read.invoke(revision);
-                if (!failed && weight>0) {
+                if (!failed && weight>0 && (this!=buttons || !SystemColors.keepShortcut(keptSides,x,middle))) {
                     c=(Canvas)internal.get(canvas.invoke(context.invoke(scope)));
                     long dimensions=(long)size.invoke(scope);
                     float w=Float.intBitsToFloat((int)(dimensions>>>32)),h=Float.intBitsToFloat((int)dimensions);
@@ -140,7 +174,13 @@ final class SceneColors {
         }
     }
 
-    void update(int surface,int alpha,int accent,int weight) {
+    void update(int surface,int alpha,int accent,int weight,int mask,float center) {
+        int sides=mask&SystemColors.SHORTCUTS;
+        if (keptSides!=sides || middle!=center) {
+            keptSides=sides;
+            middle=center;
+            if (buttons.installed && buttons.weight>0) buttons.invalidate();
+        }
         art.apply(surface,alpha);
         buttons.apply(accent,weight);
     }

@@ -1,5 +1,7 @@
 package com.os4.musiccover.pixel;
 
+import com.os4.musiccover.SystemColors;
+
 import android.graphics.*;
 import android.text.TextUtils;
 import android.view.*;
@@ -310,9 +312,19 @@ final class PixelDock {
     void sceneColors(boolean tint,boolean cover) {
         SceneColors colors=host.entry.colors;
         if (colors==null) return;
-        int alpha=cover ? ShadeMotion.artMaskAlpha(host.dockProgress()*host.transition.amount,host.backdrop.lyricAmount(),host.pull,reveal) : 0;
-        colors.update(palette.surface,alpha,palette.badge,
-                tint ? Math.round(255*PixelMotion.range(host.motion.open,.06f,.90f)*host.transition.amount) : 0);
+        int alpha=cover && !host.keepColor(SystemColors.PLAYER) ? ShadeMotion.artMaskAlpha(host.dockProgress()*host.transition.amount,host.backdrop.lyricAmount(),host.pull,reveal) : 0;
+        colors.update(palette.current.surface,alpha,palette.current.badge,
+                tint ? Math.round(255*PixelMotion.range(host.motion.open,.06f,.90f)*host.transition.amount) : 0,
+                host.systemColors,host.root.getWidth()/2f);
+    }
+
+    private View shortcutForTint(boolean show,View view) {
+        if (!show || view==null || !view.isAttachedToWindow()) return null;
+        int sides=host.systemColors&SystemColors.SHORTCUTS;
+        if (sides==0) return view;
+        if (sides==SystemColors.SHORTCUTS || view.getWidth()<=0) return null;
+        view.getLocationInWindow(loc);
+        return SystemColors.keepShortcut(sides,loc[0]+view.getWidth()/2f,host.root.getWidth()/2f) ? null : view;
     }
 
     // Use the shortcut's own light/dark mask, including its pressed and active
@@ -320,11 +332,11 @@ final class PixelDock {
     void tintShortcuts(boolean show) {
         // A measured shortcut can become visible between two module frames.
         // Keep the effect on the attached instance even when temporarily hidden.
-        View left=show && leftShortcut!=null && leftShortcut.isAttachedToWindow() ? leftShortcut : null;
-        View right=show && rightShortcut!=null && rightShortcut.isAttachedToWindow() ? rightShortcut : null;
+        View left=shortcutForTint(show,leftShortcut);
+        View right=shortcutForTint(show,rightShortcut);
         if (left==null && right==null) show=false;
         float weight=show ? PixelMotion.range(host.motion.open,.06f,.90f)*host.transition.amount : 0;
-        int color=show ? palette.badge : 0;
+        int color=show ? palette.current.badge : 0;
         if (tintedLeft==left && tintedRight==right && shortcutColor==color && weight==shortcutWeight) return;
         if (tintedLeft!=null && tintedLeft!=left) tintedLeft.setRenderEffect(null);
         if (tintedRight!=null && tintedRight!=right) tintedRight.setRenderEffect(null);
@@ -1061,7 +1073,7 @@ final class PixelDock {
                 maskedArt.remove(i);
             }
         }
-        int color=(palette.surface&0xffffff) | (alpha<<24);
+        int color=(palette.current.surface&0xffffff) | (alpha<<24);
         RenderEffect effect=null;
         for (int i=0;i<carouselArt.size();i++) {
             View art=carouselArt.get(i);
@@ -1096,8 +1108,8 @@ final class PixelDock {
                 bg.setRenderEffect(RenderEffect.createColorFilterEffect(new BlendModeColorFilter(color,BlendMode.SRC_IN)));
                 shelfColor=color;
             }
-            if (icons!=shelfIcons || shelfInk!=palette.glyph) {
-                shelfInk=palette.glyph;
+            if (icons!=shelfIcons || shelfInk!=palette.current.glyph) {
+                shelfInk=palette.current.glyph;
                 icons.setRenderEffect(RenderEffect.createColorFilterEffect(new BlendModeColorFilter(shelfInk,BlendMode.SRC_IN)));
             }
         }
@@ -1228,24 +1240,25 @@ final class PixelDock {
             float radius=26-press*9f-5*Math.max(0,-wave);
             capsule.set(-half,-26,half,26);
             palette.frame();
-            int ink=palette.ink;
-            p.setColor(DockColors.blend(palette.surface,palette.badge,.075f*reveal));
+            DockColors colors=palette.controls(SystemColors.NOTIFICATION);
+            int ink=colors.ink;
+            p.setColor(DockColors.blend(colors.surface,colors.badge,.075f*reveal));
             c.drawRoundRect(capsule,radius,radius,p);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(.7f);
-            p.setColor(palette.rim);
+            p.setColor(colors.rim);
             c.drawRoundRect(capsule,radius,radius,p);
             p.setStyle(Paint.Style.FILL);
             if (pulse<.72f || press>.001f) {
                 int save=c.save();
                 clip.reset();clip.addRoundRect(capsule,radius,radius,Path.Direction.CW);
                 c.clipPath(clip);
-                p.setColor(palette.badge);
+                p.setColor(colors.badge);
                 p.setAlpha(Math.round(Math.max(38*press,46*(1-pulse/.72f))));
                 c.drawCircle(0,0,pulse<.72f?14+pulse*150:105,p);
                 c.restoreToCount(save);
             }
-            int accent=palette.badge;
+            int accent=colors.badge;
             int save=c.save();
             c.translate(-half+27,0);
             p.setColor(accent);
@@ -1256,7 +1269,7 @@ final class PixelDock {
             c.scale(1.27f,1.27f);
             float tilt=pulse>=1?0:(float)(Math.sin(pulse*17)*Math.exp(-pulse*3.8)*36);
             c.rotate(tilt,0,-6);
-            p.setColor(palette.glyph);
+            p.setColor(colors.glyph);
             c.drawPath(bell,p);c.drawCircle(0,-6.8f,1.45f,p);
             c.drawArc(-2.2f,4.5f,2.2f,9f,0,180,false,p);
             c.restoreToCount(save);
@@ -1270,7 +1283,7 @@ final class PixelDock {
             float lift=pulse<.52f?(float)Math.sin(Math.PI*pulse/.52f):0;
             c.translate(half-26,0);
             c.translate(0,-2.8f*lift);c.rotate(180*labelShift);
-            p.setColor(palette.arrow);p.setStrokeWidth(2.4f);p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(colors.arrow);p.setStrokeWidth(2.4f);p.setStrokeCap(Paint.Cap.ROUND);
             c.drawLine(-5,2.3f,0,-2.7f,p); c.drawLine(0,-2.7f,5,2.3f,p);
         }
     }

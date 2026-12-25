@@ -1,5 +1,7 @@
 package com.os4.musiccover.pixel;
 
+import com.os4.musiccover.SystemColors;
+
 /** Keep the system's temporary View fades out of the user-style decision. */
 final class FingerprintStyle {
     private FingerprintStyle() {}
@@ -22,6 +24,17 @@ final class FingerprintStyle {
     }
 
     enum Icon { NONE, LOCK, FINGERPRINT, UNLOCK }
+
+    static boolean keepColor(int mask,Icon icon) {
+        int part=switch (icon) {
+            case LOCK -> SystemColors.LOCK;
+            case UNLOCK -> SystemColors.UNLOCK;
+            case FINGERPRINT -> SystemColors.FINGERPRINT;
+            // Avoid a flash of color between drawable states.
+            case NONE -> SystemColors.LOCK|SystemColors.UNLOCK|SystemColors.FINGERPRINT;
+        };
+        return (mask&part)!=0;
+    }
 
     // DeviceEntryIconView encodes the glyph and AOD independently. During
     // wake the ambient flag can outlive the transition to the live album.

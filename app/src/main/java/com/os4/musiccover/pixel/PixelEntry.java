@@ -128,7 +128,7 @@ public final class PixelEntry extends XposedModule {
     // Expandable invoked synchronously by KeyguardShortcut. The shortcut
     // composable resets its own default Modifier on this SystemUI build.
     private void installColors(ClassLoader loader) {
-        try { colors=new SceneColors(loader); }
+        try { colors=new SceneColors(loader,scene); }
         catch (Throwable unavailable) { Log.w(TAG,"Scene filters unavailable",unavailable); return; }
         try {
             Class<?> media=loader.loadClass(HOST+".media.remedia.ui.compose.MediaKt");

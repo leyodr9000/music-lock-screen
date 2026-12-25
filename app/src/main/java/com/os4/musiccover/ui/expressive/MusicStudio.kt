@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.os4.musiccover.BuildConfig
 import com.os4.musiccover.PlayerExclusions
+import com.os4.musiccover.SystemColors
 import com.os4.musiccover.R
 import com.os4.musiccover.app.LocaleHelper
 import com.os4.musiccover.app.LsposedService
@@ -77,7 +78,16 @@ internal data class LockOptions(
     val gap: Int = 22, val seconds: Int = 0, val sweep: Boolean = true, val duet: Boolean = true,
     val align: Int = 0, val size: Float = 25f, val neighborSize: Float = surroundingDefault(size),
     val excludedPlayers: Set<String> = emptySet(),
+    val systemColors: Int = 0,
 ) {
+    // Preserve lyric_clock (including its original polarity) for older modules.
+    val colorScope get() = systemColors or if (clock) 0 else SystemColors.CLOCK
+
+    fun withColorScope(mask: Int) = copy(
+        systemColors = SystemColors.valid(mask) and SystemColors.CLOCK.inv(),
+        clock = SystemColors.valid(mask) and SystemColors.CLOCK == 0
+    )
+
     fun resetDisplay() = LockOptions(enabled = enabled, online = online, excludedPlayers = excludedPlayers)
 
     fun write(prefs: SharedPreferences, remote: Boolean) = prefs.edit()
@@ -92,6 +102,8 @@ internal data class LockOptions(
         .putBoolean("scroll_title", scrollTitle)
         .putBoolean("notification_full_shade", fullShade)
         .putInt("fingerprint_style", fingerprint)
+        .putInt(SystemColors.KEY, systemColors)
+        .putBoolean(SystemColors.SPLIT, true)
         .putBoolean("cover", cover).putInt("style", style).putFloat("bias", bias)
         .putBoolean("lyrics", lyrics).putBoolean("translation", translate)
         .putBoolean("compact_player", compact).putBoolean("lyric_clock", clock).putBoolean("lyric_keep", keep)
@@ -109,6 +121,8 @@ internal data class LockOptions(
             return LockOptions(
                 enabled = p.getBoolean("lock_enabled", true),
                 excludedPlayers = PlayerExclusions.decode(p.getString(PlayerExclusions.KEY, "")),
+                systemColors = SystemColors.fromSaved(p.getInt(SystemColors.KEY, 0),
+                    p.getBoolean(SystemColors.SPLIT, false)) and SystemColors.CLOCK.inv(),
                 coverChoice = p.getInt("cover_choice", 0),
                 coverHeight = p.getFloat("cover_height", 1f).takeIf { it.isFinite() }?.coerceIn(.5f, 1f) ?: 1f,
                 playerGap = p.getInt("player_gap_dp", -1).takeIf { it in 0..4096 } ?: -1,
@@ -133,7 +147,7 @@ internal data class LockOptions(
 }
 
 private enum class Sheet { COVER, FINGERPRINT, NOTIFICATIONS, HOLD, THEME, LANGUAGE, HELP, RESET, NETWORK, RESTART, DIAGNOSTICS }
-private enum class StudioPage { HOME, STYLE, PROVIDERS, ABOUT, PLAYER, PILL, EXCLUSIONS }
+private enum class StudioPage { HOME, STYLE, PROVIDERS, ABOUT, PLAYER, PILL, EXCLUSIONS, COLORS }
 
 internal fun MotionScheme.pageMotion(forward: Boolean): ContentTransform {
     val sign = if (forward) 1 else -1
@@ -250,6 +264,9 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                 ProjectAbout(::home)
             } else if (destination == StudioPage.PROVIDERS) {
                 LyricProviders(::home)
+            } else if (destination == StudioPage.COLORS) {
+                SystemColorsPage(options.colorScope, { edit(options.withColorScope(it)) }, ::home,
+                    sync == Sync.FAILED, { retry++ }, conflict || unavailable)
             } else if (destination == StudioPage.EXCLUSIONS) {
                 ExcludedAppsPage(options.excludedPlayers, { pkg, checked ->
                     val current = options.excludedPlayers
@@ -346,8 +363,11 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                                         else str(R.string.excluded_count, s.excludedPlayers.size)) {
                                     page = StudioPage.EXCLUSIONS
                                 }
-                                Setting(R.string.music_clock, Icons.Rounded.Schedule, s.clock) {
-                                    edit(s.copy(clock = it))
+                                LinkRow(R.string.colors_title, Icons.Rounded.Palette,
+                                    detail = str(R.string.colors_brief),
+                                    value = if (s.colorScope == 0) str(R.string.music_off)
+                                        else str(R.string.colors_count, s.colorScope.countOneBits())) {
+                                    page = StudioPage.COLORS
                                 }
                                 Setting(R.string.music_scroll_title, Icons.AutoMirrored.Rounded.Subject, s.scrollTitle) {
                                     edit(s.copy(scrollTitle = it))
@@ -586,12 +606,12 @@ private val fingerprintLabels = listOf(R.string.music_fp_default, R.string.music
 private val coverLabels = listOf(R.string.music_full, R.string.music_square, R.string.music_wall)
 private val alignLabels = listOf(R.string.lyrics_align_left, R.string.lyrics_align_center, R.string.lyrics_align_right)
 
-@Composable private fun SettingsCluster(content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun SettingsCluster(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)),
         verticalArrangement = Arrangement.spacedBy(3.dp), content = content)
 }
 
-@Composable private fun Setting(id: Int, icon: ImageVector, checked: Boolean, detail: Int? = null,
+@Composable internal fun Setting(id: Int, icon: ImageVector, checked: Boolean, detail: Int? = null,
                                 update: (Boolean) -> Unit) {
     StudioRow(id, icon, detail?.let { str(it) }, checked, { update(!checked) }) {
         Switch(checked, null)
