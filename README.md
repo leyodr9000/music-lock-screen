@@ -8,6 +8,8 @@
 
 [下载 0.2.0 正式版](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.0) · [安装与更新](#安装与更新) · [歌词与提供器](#歌词与提供器) · [问题反馈](#反馈)
 
+**0.2.1 RC.11 测试版** · [国内下载（蓝奏云）](https://wwbsd.lanzouu.com/i7Wsf4ku0k6b) · 提取码 `erqx` · [GitHub 下载](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.1-rc.11)
+
 **English** · Open **⋮ → Language → English** in Music Lock Screen. On a Chinese interface, choose **⋮ → 语言 → English**. After updating the APK, restart System UI once from **⋮ → Restart scope**. The module translates its own controls and diagnostics. Song titles and lyrics stay in their original language.
 
 ## 锁屏效果
