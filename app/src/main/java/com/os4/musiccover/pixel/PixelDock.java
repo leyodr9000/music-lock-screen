@@ -196,9 +196,10 @@ final class PixelDock {
         rightOffset.move(rightShortcut,dy,opacity);
         if (colors!=null) colors.moveShortcuts(dy,opacity);
         if (button.getVisibility()==View.VISIBLE) {
-            boolean movePill=arrangement.pill!=p.notifyTop;
-            button.setY(movePill && raisedTop>=0 ? raisedTop+half-button.getHeight()*.5f : nativeButtonY);
-            float pillOpacity=movePill ? opacity : 1;
+            boolean movePill=arrangement.pill>=0 && arrangement.pill!=p.notifyTop;
+            button.setY(movePill && progress<.4f
+                    ? arrangement.pill+half-button.getHeight()*.5f : nativeButtonY);
+            float pillOpacity=movePill ? DockGeometry.rowAlpha(progress) : 1;
             if (button.getTransitionAlpha()!=pillOpacity) button.setTransitionAlpha(pillOpacity);
         }
     }
@@ -233,11 +234,7 @@ final class PixelDock {
                     && host.movedCard.getTop()==host.appliedY)
                 base-=host.appliedY-host.originalY;
             card=view.getHeight();
-            upper=(int)(height*.201f);
-            if (host.date!=null && host.date.isShown()) {
-                host.date.getLocationInWindow(loc);
-                upper=Math.max(upper,loc[1]-rootPos[1]+host.date.getHeight()+(int)(9*dp));
-            }
+            upper=host.viewArtTop(height,dp);
         }
         return Math.max(base,upper+Math.round(76*dp))+card+(int)Math.ceil(10*dp);
     }
@@ -812,11 +809,15 @@ final class PixelDock {
 
     // SystemUI can relayout the stack during a cancelled swipe. Keep its last
     // offset without changing notification visibility or the system's scrim.
+    private void retainStackOffset() {
+        if (liftedStack==null) return;
+        if (liftedStack.isAttachedToWindow() && liftedStack.getRootView()==host.root.getRootView())
+            positionStack(liftedStack,stackBase-stackTop);
+        else positionStack(null,0);
+    }
+
     void holdCompactLayout() {
-        if (liftedStack!=null) {
-            if (liftedStack.isAttachedToWindow()) positionStack(liftedStack,stackBase-stackTop);
-            else positionStack(null,0);
-        }
+        retainStackOffset();
         maskIndication();
         hideReturningRows(true);
     }
@@ -952,11 +953,12 @@ final class PixelDock {
     }
 
     private boolean holdingFolded;
-    void restore() { restore(false); }
-    void restore(boolean keepPill) {
+    void restore() { restore(false,false); }
+    void restore(boolean keepPill,boolean holdStack) {
         resetControlRow();
         if (button.getTransitionAlpha()!=1) button.setTransitionAlpha(1);
-        if (!keepPill || liftedStack!=null && !liftedStack.isAttachedToWindow()) positionStack(null,0);
+        if (holdStack || keepPill) retainStackOffset();
+        else positionStack(null,0);
         halfRows.reset();
         tintShelf(false);
         clearLift();

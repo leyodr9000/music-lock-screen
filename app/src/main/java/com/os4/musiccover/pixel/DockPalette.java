@@ -222,7 +222,7 @@ final class DockPalette {
 
     // Scene embeds individual faces in AndroidView holders. ClockViewIds
     // generates these IDs at runtime, so resource lookups cannot find them.
-    private View sceneClock(View v,int depth) {
+    private View findClockFace(View v,int depth,int limit) {
         if (depth>24 || v.getVisibility()!=View.VISIBLE || v.getAlpha()==0) return null;
         if (!idsRead) {
             idsRead=true;
@@ -239,16 +239,25 @@ final class DockPalette {
                 && v.getWidth()>0 && v.getHeight()>=24*host.backdrop.dp
                 && v.getHeight()<host.root.getHeight()*.45f) {
             v.getLocationInWindow(position);
-            if (position[1]>=0 && position[1]<host.sceneBounds.top && v.isShown()) return v;
+            if (position[1]>=0 && position[1]<limit && v.isShown()) return v;
         }
         if (v instanceof ViewGroup group) for (int i=0;i<group.getChildCount();i++) {
-            View found=sceneClock(group.getChildAt(i),depth+1);
+            View found=findClockFace(group.getChildAt(i),depth+1,limit);
             if (found!=null) return found;
         }
         return null;
     }
 
     private View viewClock() {
+        View face=siblingClock();
+        if (face!=null) return face;
+        // LOS 23 may nest the clock or omit DeviceEntryIconView. Never
+        // search the notification shade for a replacement lock clock.
+        View keyguard=host.keyguardRoot();
+        return keyguard==null ? null : findClockFace(keyguard,0,host.root.getHeight()/2);
+    }
+
+    private View siblingClock() {
         if (host.fingerprint==null || !(host.fingerprint.getParent() instanceof ViewGroup group)) return null;
         for (int i=0;i<group.getChildCount();i++) {
             View v=group.getChildAt(i);
@@ -268,7 +277,7 @@ final class DockPalette {
                 || host.entry.scene!=null && clock.getAlpha()==0) {
             clearClock();
             lockColor=null;
-            clock=host.entry.scene!=null ? sceneClock(host.root,0) : viewClock();
+            clock=host.entry.scene!=null ? findClockFace(host.root,0,host.sceneBounds.top) : viewClock();
             lastFace=clock==null ? "unavailable" : clock.getClass().getSimpleName();
             lastTint=false;
             if (clock==null) return;

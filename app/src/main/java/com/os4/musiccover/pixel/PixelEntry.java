@@ -16,7 +16,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import io.github.libxposed.api.XposedModule;
 
-/** Pixel Android 16–18 and PixelOS 17. Keep the vendor-specific registry out of this process. */
+/** Pixel Android 16–18, PixelOS 17 and Neko-LineageOS / LOS 23. Keep the vendor-specific registry out of this process. */
 public final class PixelEntry extends XposedModule {
     static final String TAG = "HMC-Pixel";
     static final String HOST = "com.android.systemui";

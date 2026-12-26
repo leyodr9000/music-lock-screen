@@ -162,8 +162,14 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         if (entry.scene==null) bouncer=root.findViewById(id("keyguard_bouncer_container"));
         sensorId=id("device_entry_icon_view");
         fingerprint=root.findViewById(sensorId);
-        smart=root.findViewById(id("bc_smartspace_view"));
-        date=root.findViewById(id("date_smartspace_view"));
+        smartId=id("bc_smartspace_view");
+        smart=root.findViewById(smartId);
+        if (entry.scene==null) {
+            keyguardRootId=id("keyguard_root_view");
+            headerIds=new int[]{id("date_smartspace_view"),id("date_smartspace_view_large"),
+                    id("keyguard_slice_view")};
+            headerViews=new View[headerIds.length];
+        }
         scrollerId=id("media_carousel_scroller"); titleId=id("header_title");
         if (entry.scene==null && (bouncer==null || scrollerId==0 || titleId==0)) throw new IllegalStateException("Unknown layout");
         backdrop.setVisibility(View.INVISIBLE);
@@ -324,7 +330,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         try {
             Bitmap art=image;
             return "enabled="+lyrics+" module="+configured+" excluded="+(configured && !enabled)
-                    +" coverMode="+style+" fullShade="+fullShade
+                    +" coverMode="+style+" fullShade="+fullShade+" viewHeader="+headerSource
                     +" playerGapDp="+playerGap+" pillGapDp="+pillGap+" coverChoice="+coverChoice+" coverHeight="+coverHeight+" bias="+bias
                     +" squareFallback="+(backdrop.squareFallback==null?"none":backdrop.squareFallback)
                     +" artColumn="+coverWindow.columnLeft+"+"+coverWindow.columnWidth+" footerInset="+footerInset+" align="+align+" duetSetting="+duet+" keepAwake="+keepLyrics+" holdSeconds="+holdSeconds+" sweep="+sweep+" translation="+translation
@@ -337,13 +343,19 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         } catch (Throwable t) { return "media-diagnostics-unavailable"; }
     }
 
+    // UCAR publishes a vendor key outside Android's @StringKey list.
+    @android.annotation.SuppressLint("WrongConstant")
+    private static String carTitle(MediaMetadata metadata) {
+        return metadata.getString("ucar.media.metadata.UCAR_TITLE");
+    }
+
     private static TrackLabels labels(MediaController player,MediaMetadata m) {
         if (m==null) return TrackLabels.EMPTY;
         var neri=com.os4.musiccover.lyrics.NeriMetadata.from(player.getPackageName(),m);
         if (neri!=null) return new TrackLabels(neri);
         return TrackLabels.read(player.getPackageName(),m.getString(MediaMetadata.METADATA_KEY_TITLE),
                 m.getString(MediaMetadata.METADATA_KEY_ARTIST),m.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),
-                m.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE),m.getString("ucar.media.metadata.UCAR_TITLE"));
+                m.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE),carTitle(m));
     }
 
     private boolean hasSelection() {
@@ -1032,7 +1044,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             boolean art=style!=2 && image!=null;
             boolean wordsAvailable=hasWords();
             // resetTrack() disarms this on a session or centered page change.
-            boolean lyricsOnly=show && entry.scene==null && style==2 && lyrics && !wallpaper
+            boolean lyricsOnly=show && style==2 && lyrics && !wallpaper
                     && !motion.sliding && !changingPlayer() && active!=null && playback!=null;
             if (track.updateLyricLayout(lyricsOnly,wordsAvailable,resolver.loading(),SystemClock.uptimeMillis()))
                 root.postInvalidateDelayed(TrackChange.WAIT_MS);
@@ -1043,8 +1055,10 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             boolean miniPage=compact() && content;
             boolean compact=show && miniPage;
             boolean compactGap=returningToMini(miniPage,compact);
-            boolean miniWaking=entry.scene!=null && miniWake.frame(enabled && miniPage && active!=null
-                    && playback!=null,compact,sceneReason,SystemClock.uptimeMillis());
+            boolean canHoldMini=enabled && miniPage && active!=null && playback!=null
+                    && pull==0 && !changingPlayer() && supportedWindow() && !bouncerShowing()
+                    && !entry.inQuickSettings() && (!SceneFade.sleep(sceneReason) || entry.keyguardPresent());
+            boolean miniWaking=miniWake.frame(canHoldMini,compact,sceneReason,SystemClock.uptimeMillis());
             if (show) wakeArmed=stage || compact;
             else if (entry.scene!=null && ("disabled".equals(sceneReason) || "landscape".equals(sceneReason)
                     || "occluded".equals(sceneReason) || active==null || playback==null)) wakeArmed=false;
@@ -1093,7 +1107,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             } else {
                 boolean reattaching=returningShade && shadeReturn.maskRows;
                 restorePosition(returning || reattaching,pendingFingerprint,compactGap || miniWaking,
-                        shadePark || exitingMini);
+                        shadePark || exitingMini,miniWake.holdStack());
                 if (miniWaking) {
                     mini.hide();
                     root.postInvalidateOnAnimation();
@@ -1236,7 +1250,50 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
     @Override public void onViewAttachedToWindow(View v) {}
     @Override public void onViewDetachedFromWindow(View v) { close(); }
 
-    View fingerprint,smart,date,movedCard;
+    View fingerprint,smart,movedCard;
+    private int keyguardRootId,smartId;
+    private long nextSmartCheck;
+    private View lockRoot;
+    private int[] headerIds;
+    private View[] headerViews;
+    private long nextHeaderCheck;
+    private String headerSource="none";
+    private final Rect headerBounds=new Rect();
+
+    View keyguardRoot() {
+        if (keyguardRootId!=0 && (lockRoot==null || !lockRoot.isAttachedToWindow()))
+            lockRoot=root.findViewById(keyguardRootId);
+        return lockRoot;
+    }
+
+    // Neko-LineageOS / LOS 23 can bind KeyguardSliceView in place of the Smartspace
+    // plugin. Never fold this row as a forecast. The pill and player must
+    // agree on its visible lower edge, including during a clock size change.
+    int viewArtTop(int height,float dp) {
+        int upper=(int)(height*.201f);
+        if (headerViews==null) return upper;
+        long now=SystemClock.uptimeMillis();
+        boolean refresh=now>=nextHeaderCheck;
+        if (refresh) nextHeaderCheck=now+300;
+        View container=keyguardRoot();
+        headerSource="none";
+        int edge=0;
+        for (int i=0;i<headerViews.length;i++) {
+            if (headerIds[i]==0) continue;
+            View v=headerViews[i];
+            if (v==null ? refresh : !v.isAttachedToWindow()) {
+                v=container==null ? null : container.findViewById(headerIds[i]);
+                if (v==null) v=root.findViewById(headerIds[i]);
+                headerViews[i]=v;
+            }
+            if (v!=null && v.isShown() && v.getAlpha()>0 && v.getGlobalVisibleRect(headerBounds)
+                    && headerBounds.bottom>edge && headerBounds.top>=0 && headerBounds.bottom<height/2) {
+                edge=headerBounds.bottom;
+                headerSource=i==2 ? "slice" : i==1 ? "large-date" : "date";
+            }
+        }
+        return Math.max(upper,edge+(int)(9*dp));
+    }
     int originalY,appliedY,originalX,appliedX;
     float tapX,tapY,smartAlpha;
     boolean smartFading;
@@ -1294,16 +1351,16 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             }
             return;
         }
-        if (smart==null || !smart.isAttachedToWindow()) {
+        // LOS builds without the plugin never attach a forecast. Avoid a
+        // hierarchy search on every frame while still supporting late bind.
+        if (smartId!=0 && (smart==null ? SystemClock.uptimeMillis()>=nextSmartCheck : !smart.isAttachedToWindow())) {
             if (smartFading && smart!=null) smart.setTransitionAlpha(smartAlpha);
             smartFading=false;
-            smart=root.findViewById(id("bc_smartspace_view"));
+            nextSmartCheck=SystemClock.uptimeMillis()+300;
+            smart=root.findViewById(smartId);
             shiftedSmart=false;
         }
-        if (date==null || !date.isAttachedToWindow()) date=root.findViewById(id("date_smartspace_view"));
-        int upper=(int)(h*.201f);
-        if (date!=null && date.isShown() && date.getGlobalVisibleRect(bounds))
-            upper=Math.max(upper,bounds.bottom+(int)(9*dp));
+        int upper=viewArtTop(h,dp);
         int limit=dock.layoutLimit(h,dp);
         boolean free=limit>0;
         nativeCard.getGlobalVisibleRect(bounds);
@@ -1393,9 +1450,10 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
         entry.scene.move(sceneGoal,sceneBounds,sceneSensor,0);
     }
 
-    void restorePosition() { restorePosition(false,false,false,false); }
+    void restorePosition() { restorePosition(false,false,false,false,false); }
 
-    private void restorePosition(boolean returning,boolean pending,boolean keepPill,boolean parkLock) {
+    private void restorePosition(boolean returning,boolean pending,boolean keepPill,boolean parkLock,
+                                 boolean holdStack) {
         if (returning || pending || credentialFingerprint) {
             if (fingerprint==null || !fingerprint.isAttachedToWindow() || entry.scene!=null && !fingerprint.isShown())
                 fingerprint=entry.scene==null ? root.findViewById(sensorId) : guard.visibleEntry(root,sensorId);
@@ -1409,7 +1467,7 @@ final class PixelHost implements View.OnAttachStateChangeListener, ViewTreeObser
             if (credentialWash || returning || keepPill || parkLock) parkScene();
             else entry.scene.resetPosition();
         }
-        dock.restore(keepPill);
+        dock.restore(keepPill,holdStack);
         restoreCard();
         // The forecast was already folded on the album. Restoring it at
         // bouncer-guard exposes the stock clock layout for a cancelled swipe.

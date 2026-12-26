@@ -40,11 +40,10 @@ public final class PlayerPlacement {
         return row>=0 && y+card>row-Math.round(10*density) && y<row+Math.round(70*density);
     }
 
-    // Manual placement owns the bottom space. Reserve a 60dp control row above
-    // the card when needed, leaving the physical fingerprint target untouched.
-    public int raisedRow(int y) {
-        if (!touchesRow(y,shortcutTop) && !touchesRow(y,notifyTop)) return -1;
-        return rowAbove(y);
+    // A collapsed mini player and the expanded card are mutually exclusive.
+    // Simulate a notification only when editing the pill itself.
+    public int previewPillTop(PlayerPlacement capsule,int gap,boolean editingPill) {
+        return !editingPill && notifyTop<0 ? -1 : capsule.top(gap);
     }
 
     private int rowAbove(int y) {
@@ -53,11 +52,6 @@ public final class PlayerPlacement {
                 && top+Math.round(72*density)>sensorTop)
             top=sensorTop-Math.round(72*density);
         return Math.max(0,top);
-    }
-
-    public int manualArtEnd(int y) {
-        int row=raisedRow(y);
-        return row<0 ? artEnd(y) : Math.min(artEnd(y),row-Math.round(8*density));
     }
 
     /** Shared by the lock screen and both editors. Inputs are the preferred positions,
@@ -77,9 +71,29 @@ public final class PlayerPlacement {
             // A shortcut at the bottom can still collide after the pill has
             // pushed the card clear. Never move the pill a second time for it.
             boolean hitsPill=p.touchesRow(player,pillY);
-            if (manual && (p.touchesRow(player,p.shortcutTop) || hitsPill)) {
-                raised=p.rowAbove(player);
-                if (hitsPill) pill=raised;
+            boolean hitsShortcut=p.touchesRow(player,p.shortcutTop);
+            if (manual && (hitsShortcut || hitsPill)) {
+                int row=p.rowAbove(player);
+                // A high manual pill can meet the player at the very first slider step.
+                // Keep the same minimum art band as first - 12dp. Never steal it
+                // for a second row when the pill can fit below the card.
+                if (row>=p.artTop+Math.round(72*p.density)) {
+                    raised=row;
+                    if (hitsPill) pill=row;
+                } else {
+                    int gap=(int)Math.ceil(10*p.density);
+                    int below=player+p.card+gap;
+                    int rowHeight=Math.round(60*p.density);
+                    if (p.sensorTop>0 && below+rowHeight+gap>p.sensorTop)
+                        below=Math.max(below,p.sensorBottom+gap);
+                    if (hitsPill && !hitsShortcut && below+rowHeight<=p.last+p.card) {
+                        pill=below;
+                    } else {
+                        int anchor=hitsPill ? pillY : p.shortcutTop;
+                        if (hitsShortcut) anchor=Math.min(anchor,p.shortcutTop);
+                        player=Math.max(p.first,anchor-gap-p.card);
+                    }
+                }
             }
             artBottom=p.artEnd(player);
             if (raised>=0) artBottom=Math.min(artBottom,raised-Math.round(8*p.density));

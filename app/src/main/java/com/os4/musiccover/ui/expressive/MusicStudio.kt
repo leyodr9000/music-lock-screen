@@ -516,6 +516,7 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                 title = { Text(str(R.string.music_restart_title)) },
                 text = { Text(str(R.string.music_restart_body)) },
                 confirmButton = {
+                    val restartError = str(R.string.music_restart_failed)
                     Button(enabled = !restarting, onClick = {
                         dismiss()
                         restarting = true
@@ -525,7 +526,7 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                             } finally {
                                 restarting = false
                             }
-                            if (!ok) snackbar.showSnackbar(context.getString(R.string.music_restart_failed))
+                            if (!ok) snackbar.showSnackbar(restartError)
                         }
                     }) { Text(str(R.string.music_restart_action)) }
                 },
@@ -865,6 +866,7 @@ internal suspend fun requestSystemUi(context: Context, fingerprintOnly: Boolean 
 
 @Composable
 private fun DiagnosticDialog(dismiss: () -> Unit) {
+    val dialogTitle = str(R.string.music_diagnostics)
     val context = LocalContext.current
     var report by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { report = requestSystemUi(context) }
@@ -891,7 +893,7 @@ private fun DiagnosticDialog(dismiss: () -> Unit) {
     }
     AlertDialog(onDismissRequest = { if (!saving) dismiss() },
         icon = { Icon(Icons.Rounded.Troubleshoot, null) },
-        title = { Text(str(R.string.music_diagnostics)) },
+        title = { Text(dialogTitle) },
         text = {
             when {
                 text == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -920,7 +922,7 @@ private fun DiagnosticDialog(dismiss: () -> Unit) {
         },
         confirmButton = {
             if (!text.isNullOrBlank()) Button(enabled = !saving, onClick = {
-                val clip = ClipData.newPlainText(context.getString(R.string.music_diagnostics), text)
+                val clip = ClipData.newPlainText(dialogTitle, text)
                 context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
                 dismiss()
             }) { Text(str(R.string.music_diag_copy)) }

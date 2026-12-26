@@ -153,7 +153,8 @@ internal fun PlayerPositionPage(options: LockOptions, pill: Boolean, edit: (Int)
     val cardGap = if (pill) options.playerGap else preference
     val pillGap = if (pill) preference else options.pillGap
     val cardY = player.top(cardGap)
-    val pillY = capsule.top(pillGap)
+    val noNotifications = measured && player.notifyTop < 0
+    val pillY = player.previewPillTop(capsule, pillGap, pill)
     val pillFirst = if (drag != null) pill else options.pillFirst && pillGap >= 0
     val positions = remember(player, capsule, cardY, pillY, cardGap, pillFirst) {
         PlayerPlacement.Arrangement().apply {
@@ -265,6 +266,7 @@ internal fun PlayerPositionPage(options: LockOptions, pill: Boolean, edit: (Int)
                     Text(str(when {
                             !adjustable -> R.string.music_position_none
                             pill && measured && !automatic && shown != preference -> R.string.music_pill_limited
+                            positions.pill > pillY -> R.string.music_pill_shifted_down
                             positions.pill != pillY -> R.string.music_position_raised
                             positions.player != cardY -> R.string.music_position_pushed
                             pill && y < p.sensorBottom && y + p.card > p.sensorTop -> R.string.music_pill_overlap
@@ -276,6 +278,9 @@ internal fun PlayerPositionPage(options: LockOptions, pill: Boolean, edit: (Int)
                         }), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
                     }
                 }
+                if (pill && noNotifications) Text(str(R.string.music_position_simulated),
+                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
                 if (!measured) Text(str(R.string.music_position_sample), Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
             }
@@ -336,7 +341,7 @@ private fun PositionPreview(player: PlayerPlacement, capsule: PlayerPlacement, p
                         Modifier.fillMaxSize(.72f), tint = Color(0xff422038))
                 }
             }
-            PillIllustration(capsule, pillY, pill && dragging)
+            if (positions.pill >= 0) PillIllustration(capsule, pillY, pill && dragging)
         }
         Box(Modifier.align(Alignment.TopEnd).offset(x = (-10).dp,y = center-20.dp)
             .size(40.dp).background(c.primary,CircleShape), contentAlignment = Alignment.Center) {
@@ -401,7 +406,7 @@ private fun PlayerIllustration(p: PlayerPlacement, y: Float, dragging: Boolean, 
         val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = lavender.toArgb()
             textSize = min(65*unit, h*.093f)
-            typeface = android.graphics.Typeface.create("sans-serif-medium",0)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         }
         drawContext.canvas.nativeCanvas.drawText("10:08",w*.085f,h*.151f,text)
         capsule(w*.09f,h*.173f,w*.22f,6*unit,lavender.copy(alpha=.75f))

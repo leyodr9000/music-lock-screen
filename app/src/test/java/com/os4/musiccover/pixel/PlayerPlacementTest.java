@@ -8,6 +8,12 @@ import static org.junit.Assert.*;
 public class PlayerPlacementTest {
     private final PlayerPlacement layout = new PlayerPlacement();
 
+    private static PlayerPlacement.Arrangement manual(PlayerPlacement p,int y) {
+        PlayerPlacement.Arrangement result=new PlayerPlacement.Arrangement();
+        result.resolve(p,y,p.notifyTop,true,false);
+        return result;
+    }
+
     @Test public void pixel1280ManualBottomClearsSensorAndLiftsControls() {
         forecast(96);
         layout.shortcutTop=2589;
@@ -15,27 +21,27 @@ public class PlayerPlacementTest {
         assertEquals(2232,layout.last);
         assertEquals(32,layout.margin(layout.last));
         assertEquals(2016,layout.top(104));
-        assertEquals(-1,layout.raisedRow(layout.top(104)));
+        assertEquals(-1,manual(layout,layout.top(104)).raised);
         int y=layout.top(0);
         assertTrue(y>layout.sensorBottom);
-        int row=layout.raisedRow(y);
+        int row=manual(layout,y).raised;
         assertEquals(1759,row);
         assertTrue(row+180<layout.sensorTop);
-        assertTrue(layout.manualArtEnd(y)<row);
+        assertTrue(manual(layout,y).artBottom<row);
         PlayerPlacement copy=PlayerPlacement.decode(layout.encode());
         assertNotNull(copy);
-        assertEquals(row,copy.raisedRow(copy.top(32)));
+        assertEquals(row,manual(copy,copy.top(32)).raised);
         assertEquals(layout.last,copy.last);
     }
 
     @Test public void controlsMoveOnlyWhenNeededAndNeverThroughSensor() {
         layout.measure(1440,3200,3.75f,1130,690,643,2410,2594,2761,120,2071,true);
         assertEquals(2071,layout.top(-1));
-        assertEquals(-1,layout.raisedRow(layout.last));
+        assertEquals(-1,manual(layout,layout.last).raised);
         layout.notifyTop=2878;
         for (int gap=0;gap<=200;gap++) {
             int y=layout.top(gap);
-            int row=layout.raisedRow(y);
+            int row=manual(layout,y).raised;
             assertTrue(y+layout.card<=3080);
             if (row<0) assertTrue(y+layout.card<=2840);
             else {
@@ -52,7 +58,7 @@ public class PlayerPlacementTest {
         forecast(144);
         assertEquals(48,layout.margin(layout.top(0)));
         String old="1280,2856,3.0,528,1116,1975,2209,1417,1344,2016,0,-1";
-        assertEquals(-1,PlayerPlacement.decode(old).raisedRow(2016));
+        assertEquals(-1,manual(PlayerPlacement.decode(old),2016).raised);
     }
 
     private void forecast(int inset) {
@@ -191,6 +197,58 @@ public class PlayerPlacementTest {
         assertEquals(2229,a.pill);
         assertEquals(2229-28-484,a.player);
         assertTrue(a.raised>=0 && a.raised+165<a.player);
+    }
+
+    @Test public void cardPreviewUsesLastNotificationStateButPillEditorAlwaysShowsThePill() {
+        layout.measure(1080,2460,2.75f,715,484,500,2058,2256,2138,88,1654,true);
+        PlayerPlacement capsule=new PlayerPlacement();
+        capsule.measurePill(1080,2460,2.75f,2058,2256,66,1227,1860);
+        int anchor=capsule.top(229);
+        PlayerPlacement.Arrangement a=new PlayerPlacement.Arrangement();
+        for (int notification:new int[]{-1,anchor,-1}) {
+            layout.notifyTop=notification;
+            PlayerPlacement preview=PlayerPlacement.decode(layout.encode());
+            assertEquals(anchor,preview.previewPillTop(capsule,229,true));
+            a.resolve(preview,preview.top(32),preview.previewPillTop(capsule,229,false),true,true);
+            assertEquals(notification,a.pill);
+            assertEquals(notification<0 ? 32 : 299,preview.margin(a.player));
+        }
+    }
+
+    @Test public void displacedNotificationAvoidsSensorOrStopsPlayerAtTheLastSafeStep() {
+        layout.measure(1280,2856,3,744,528,744,1740,1974,2544,96,1417,true);
+        layout.notifyTop=1530;
+        PlayerPlacement.Arrangement a=manual(layout,layout.top(400));
+        assertEquals(layout.top(400),a.player);
+        assertEquals(2004,a.pill);
+        assertTrue(a.artBottom-layout.artTop>=192);
+
+        layout.measure(1280,2200,3,744,528,744,1740,1974,1888,96,1417,true);
+        layout.notifyTop=1530;
+        a=manual(layout,1128);
+        assertEquals(1530,a.pill);
+        assertEquals(972,a.player);
+        assertEquals(192,a.artBottom-layout.artTop);
+    }
+
+    @Test public void highNotificationPillNeverCollapsesTheLyricsBand() {
+        layout.measure(1280,2856,3,744,528,744,1975,2209,2544,96,1417,true);
+        layout.shortcutTop=2589;
+        layout.notifyTop=1530;
+        PlayerPlacement.Arrangement a=new PlayerPlacement.Arrangement();
+        for (int gap=452;gap>=32;gap--) {
+            int target=layout.top(gap);
+            a.resolve(layout,target,layout.notifyTop,true,false);
+            assertEquals(target,a.player);
+            assertTrue("gap="+gap,a.artBottom>=layout.artTop+192);
+            assertTrue(a.pill+180+30<=a.player || a.player+528+30<=a.pill);
+            if (gap==451) {
+                assertEquals(1533,a.pill);
+                assertEquals(-1,a.raised);
+            }
+        }
+        a.resolve(layout,layout.top(452),layout.notifyTop,true,false);
+        assertEquals(1530,a.pill);
     }
 
     @Test public void automaticPlacementAndImmovableRowsRetainTheirLimits() {

@@ -60,7 +60,6 @@
     <string name="excluded_error">Could not load apps</string>
     <string name="music_position_down">Move down 1 dp</string>
     <string name="music_position_up">Move up 1 dp</string>
-    <string name="music_clock">Match clock to album art</string>
     <string name="music_clock_hint">Restores system colors when collapsed</string>
     <string name="music_words">Show lyrics</string>
     <string name="music_hold">Keep screen on</string>
@@ -156,6 +155,8 @@
     <string name="music_position_none">The system layout is used when space is limited.</string>
     <string name="music_position_overlap">The player overlaps the fingerprint sensor. You can still unlock here, but controls under the sensor cannot be tapped.</string>
     <string name="music_position_low">Bottom</string>
+    <string name="music_pill_shifted_down">The pill moved below the player to leave room for artwork and lyrics.</string>
+    <string name="music_position_simulated">The last lock screen had no notifications. This preview simulates a notification.</string>
     <string name="music_position_raised">Bottom controls moved above the player. They will return when there is room.</string>
     <string name="music_position_pushed">The pill pushed the player up. Move the pill down to restore the player position.</string>
     <string name="music_position_high">Top</string>
@@ -164,7 +165,7 @@
     <string name="music_position_sample">After the first music lock screen, the preview uses measurements from this device.</string>
     <string name="colors_title">Keep system colors</string>
     <string name="colors_brief">Clock, pills, shortcuts and more</string>
-    <string name="colors_count">%1$d selected</string>
+    <string name="colors_count">Selected (%1$d)</string>
     <string name="colors_hint">Selected controls keep their original colors. The pill and expand button use system theme colors across tracks.</string>
     <string name="colors_all">Select all</string>
     <string name="colors_clear">Clear</string>

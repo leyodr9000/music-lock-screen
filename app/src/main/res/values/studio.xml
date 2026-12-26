@@ -60,7 +60,6 @@
     <string name="excluded_error">无法读取应用列表</string>
     <string name="music_position_down">下移 1 dp</string>
     <string name="music_position_up">上移 1 dp</string>
-    <string name="music_clock">时钟跟随封面取色</string>
     <string name="music_clock_hint">收起音乐后恢复系统颜色</string>
     <string name="music_words">显示歌词</string>
     <string name="music_hold">歌词页保持亮屏</string>
@@ -156,6 +155,8 @@
     <string name="music_position_none">空间不足时保留系统布局。</string>
     <string name="music_position_overlap">卡片与指纹重叠。指纹区仍可解锁，不能操作被遮住的按钮。</string>
     <string name="music_position_low">移到底部</string>
+    <string name="music_pill_shifted_down">胶囊已移到卡片下方，为封面和歌词留出空间。</string>
+    <string name="music_position_simulated">上次锁屏没有通知。此处模拟有通知时的布局。</string>
     <string name="music_position_raised">底部控件已移到卡片上方。留出空间后会回到原位。</string>
     <string name="music_position_pushed">胶囊把卡片推到了上方。下移胶囊后，卡片会回到原位。</string>
     <string name="music_position_high">移到顶部</string>

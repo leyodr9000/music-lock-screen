@@ -36,6 +36,11 @@ final class SceneFade {
         private boolean previous,slept;
         private long since=-1;
 
+        // The stack is already offset when sleep starts. Keep only that
+        // geometry until a fresh compact layout takes over. Never wake the
+        // player, authorize touches or request animation frames during doze.
+        boolean holdStack() { return slept; }
+
         boolean frame(boolean eligible,boolean ready,String gate,long now) {
             if (eligible && ready) {
                 previous=true;
@@ -44,7 +49,7 @@ final class SceneFade {
             } else if (eligible && previous && sleep(gate)) {
                 slept=true;
                 since=-1;
-            } else if (eligible && slept && rebinding(gate)) {
+            } else if (eligible && slept && (rebinding(gate) || "native-card".equals(gate))) {
                 if (since<0) since=now;
                 if (now-since<300) return true;
                 previous=slept=false;
