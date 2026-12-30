@@ -51,7 +51,7 @@ final class PlaybackJournal {
         if (main==null || !check.begin(started,reason,bound)) return;
         try {
             Context app=context.getApplicationContext();
-            if (mediaWorker==null) mediaWorker=Gen.executor("HMC-MediaCheck",1,Thread.MIN_PRIORITY,true);
+            if (mediaWorker==null) mediaWorker=Gen.diagnosticWorker("HMC-MediaCheck");
             mediaWorker.execute(() -> {
                 String audio="unknown",count="unknown";
                 try {
@@ -79,7 +79,7 @@ final class PlaybackJournal {
     void attach(Context context) {
         try {
             main=Gen.handler();
-            io=Gen.executor("HMC-PlaybackLog",1,Thread.MIN_PRIORITY,true);
+            io=Gen.diagnosticWorker("HMC-PlaybackLog");
             io.execute(() -> {
                 try {
                     File dir=context.createDeviceProtectedStorageContext().getCacheDir();

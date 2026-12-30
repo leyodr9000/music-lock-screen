@@ -6,6 +6,7 @@ package com.os4.musiccover.lyrics;
  * package-private Java type.
  */
 public final class LyricLine {
+    static final int BELOW_TRANS = 1, BELOW_ROMA = 2;
     final String text;
     /** Null when the file has none for this line. */
     final String translation;
@@ -139,8 +140,8 @@ public final class LyricLine {
      * romanisation over the translation, either alone, or null for nothing.
      */
     String under(int mode) {
-        String r = (mode & LockLyrics.BELOW_ROMA) != 0 ? roma : null;
-        String t = (mode & LockLyrics.BELOW_TRANS) != 0 ? translation : null;
+        String r = (mode & LyricLine.BELOW_ROMA) != 0 ? roma : null;
+        String t = (mode & LyricLine.BELOW_TRANS) != 0 ? translation : null;
         if (r == null) return t;
         return t == null ? r : r + "\n" + t;
     }

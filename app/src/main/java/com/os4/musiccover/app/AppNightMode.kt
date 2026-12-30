@@ -2,7 +2,7 @@ package com.os4.musiccover.app
 import android.app.UiModeManager
 import android.content.Context
 import androidx.core.content.edit
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+
 
 /**
  * Makes the system resolve this app's `-night` resources by the theme the user picked *inside*

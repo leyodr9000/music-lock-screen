@@ -129,7 +129,7 @@ object SuperLyricSource {
                 // same document only moved the position, which the MediaSession already drives.
                 if (fresh) {
                     PixelLyrics.note("super doc owner=${LyricTrace.player(view.publisher)} rows=${lyric.lines.size}")
-                    LockLyrics.onProviderLyrics()
+                    PixelLyrics.onPayload()
                 }
             } catch (t: Throwable) {
                 sError = t.toString()

@@ -1,23 +1,9 @@
 package com.os4.musiccover.ui.screen.about
 
-import com.os4.musiccover.ui.util.nextCard
-import com.os4.musiccover.ui.util.AppCard
-import com.os4.musiccover.ui.util.firstCard
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.os4.musiccover.R
-import com.os4.musiccover.ui.util.PageScaffold
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 
 /**
  * Who this module borrowed from.
@@ -170,41 +156,5 @@ internal fun upstreamCredits(): List<Pair<Int, List<Credit>>> {
             R.string.credits_group_lyrics to lyricCredits,
             R.string.credits_group_pickup to pickupCredits,
         )
-    }
-}
-
-@Composable
-fun CreditsPageContent(
-    onBack: () -> Unit,
-    isBlurEnabled: Boolean = true,
-) {
-    val uriHandler = LocalUriHandler.current
-
-    val groups = upstreamCredits()
-    PageScaffold(
-        title = stringResource(R.string.about_credits),
-        isBlurEnabled = isBlurEnabled,
-        onBack = onBack,
-    ) {
-        item(key = "intro") {
-            AppCard(modifier = Modifier.firstCard()) {
-                BasicComponent(summary = stringResource(R.string.credits_intro))
-            }
-        }
-
-        groups.forEach { (heading, credits) ->
-            item(key = heading) {
-                SmallTitle(text = stringResource(heading))
-                AppCard(modifier = Modifier.nextCard()) {
-                    credits.forEach { credit ->
-                        ArrowPreference(
-                            title = credit.name,
-                            summary = credit.summary,
-                            onClick = { uriHandler.openUri(credit.url) },
-                        )
-                    }
-                }
-            }
-        }
     }
 }

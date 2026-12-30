@@ -48,6 +48,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.res.stringResource as str
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -66,7 +69,7 @@ import com.os4.musiccover.app.ModuleBridge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import com.os4.musiccover.app.ColorSchemeMode
 import kotlin.math.*
 
 internal data class LockOptions(
@@ -886,6 +889,8 @@ internal suspend fun requestSystemUi(context: Context, fingerprintOnly: Boolean 
         val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
         context.sendOrderedBroadcast(request, null, options, receiver, null, Activity.RESULT_CANCELED, null, null)
         kotlinx.coroutines.withTimeoutOrNull(2500) { result.await() }.orEmpty()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (_: RuntimeException) { "" }
 }
 
@@ -898,25 +903,28 @@ private fun DiagnosticDialog(dismiss: () -> Unit) {
     val unavailable = str(R.string.music_diag_unavailable)
     LaunchedEffect(context, reportView, unavailable) {
         var lastReply = ""
-        while (true) {
-            if (reportView.windowVisibility == android.view.View.VISIBLE) {
-                val snapshot = requestSystemUi(context)
-                if (snapshot.isNotBlank()) lastReply = snapshot
-                val actions = recentActions(context)
-                report = buildString {
-                    if (snapshot.isBlank()) {
-                        appendLine(unavailable)
-                        appendLine("Studio ${BuildConfig.VERSION_NAME} / API ${android.os.Build.VERSION.SDK_INT} / ${android.os.Build.MODEL}")
-                        if (lastReply.isNotBlank()) appendLine("Last successful reply")
-                    }
-                    append(lastReply)
-                    if (actions.isNotEmpty()) {
-                        append("\nStudio actions (timeMs, newest first)\n")
-                        append(actions.joinToString("\n"))
+        val owner = reportView.findViewTreeLifecycleOwner() ?: return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                if (reportView.windowVisibility == android.view.View.VISIBLE) {
+                    val snapshot = requestSystemUi(context)
+                    if (snapshot.isNotBlank()) lastReply = snapshot
+                    val actions = recentActions(context)
+                    report = buildString {
+                        if (snapshot.isBlank()) {
+                            appendLine(unavailable)
+                            appendLine("Studio ${BuildConfig.VERSION_NAME} / API ${android.os.Build.VERSION.SDK_INT} / ${android.os.Build.MODEL}")
+                            if (lastReply.isNotBlank()) appendLine("Last successful reply")
+                        }
+                        append(lastReply)
+                        if (actions.isNotEmpty()) {
+                            append("\nStudio actions (timeMs, newest first)\n")
+                            append(actions.joinToString("\n"))
+                        }
                     }
                 }
+                kotlinx.coroutines.delay(5000)
             }
-            kotlinx.coroutines.delay(5000)
         }
     }
     val text = report

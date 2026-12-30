@@ -1,14 +1,23 @@
 ![音乐锁屏 · Music Lock Screen](docs/images/banner.png)
 
-**音乐锁屏（Music Lock Screen）** 是一款 LSPosed 模块。轻点锁屏上的专辑封面，就能在大封面和滚动歌词之间切换。时钟和播放控件随封面换色，系统原有的播放按钮和手势照常可用。
+# 音乐锁屏 · Music Lock Screen
 
-- **正式版**　PixelOS 17 已通过真机测试。原生 Pixel 的 Android 16、17 为实验性支持。
-- **开发版**　已在 LineageOS 24.0（Android 17）真机测试。原生 Pixel 的 Android 18 Beta 仍在实验适配中。
-- **使用条件**　需要 Root 和支持 API 102 的 LSPosed。查看[各系统的功能与限制](#设备支持)。
+[反馈问题](https://github.com/leyodr9000/MusicLockScreen/issues) · [锁屏效果](#锁屏效果) · [设备支持](#设备支持) · [诊断说明](#诊断与隐私)
 
-[下载 0.2.0 正式版](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.0) · [安装与更新](#安装与更新) · [歌词与提供器](#歌词与提供器) · [问题反馈](#反馈)
+**为 Pixel 和类原生 Android 设计的 LSPosed 模块。** 轻点锁屏上的专辑封面，就能在大封面和滚动歌词之间切换。时钟和播放控件随封面换色，系统原有的播放按钮和手势照常可用。
 
-**0.2.1 RC.11 测试版** · [国内下载（蓝奏云）](https://wwbsd.lanzouu.com/i7Wsf4ku0k6b) · 提取码 `erqx` · [GitHub 下载](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.1-rc.11)
+- **锁屏布局**　拖动预览调整媒体卡片和胶囊，平板横屏时为通知保留另一列。
+- **播放器管理**　将视频或其他应用加入排除列表，保留系统播放卡。
+- **配色与歌词**　分别选择跟随封面取色的控件，支持逐字歌词、翻译和对唱。
+
+## 版本与下载
+
+本仓库从 **0.3.0 开发版** 起独立维护。下列安装包来自[旧仓库](https://github.com/leyodr9000/music-lock-screen)，对应源码见各自发布页。开发分支与已发布 APK 有差异。
+
+| 版本 | 下载 |
+| --- | --- |
+| 0.2.0 正式版 | [GitHub](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.0) |
+| 0.2.1 RC.11 测试版 | [GitHub](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.1-rc.11) · [蓝奏云](https://wwbsd.lanzouu.com/i7Wsf4ku0k6b)（提取码 erqx） |
 
 **English** · Open **⋮ → Language → English** in Music Lock Screen. On a Chinese interface, choose **⋮ → 语言 → English**. After updating the APK, restart System UI once from **⋮ → Restart scope**. The module translates its own controls and diagnostics. Song titles and lyrics stay in their original language.
 
@@ -100,6 +109,19 @@ RC.38 起，Android 16 和 17 会根据指纹、导航栏和底部控件的位�
 
 </details>
 
+## 诊断与隐私
+
+模块随 SystemUI 加载，平时根据播放、亮屏和界面变化在本地保留近期状态。布局检查复用系统绘制回调。模块没有单独的日志服务，不自动上传诊断报告。
+
+| 场景 | 限制 |
+| --- | --- |
+| 亮屏 | 在 450、1650 和 3750 毫秒后采样，息屏或解锁时取消余下的采样。 |
+| 播放变化 | 最近 192 条播放记录。异常或切歌时可开启 5 秒的详细记录，连续事件可延长。媒体状态查询最少间隔 5 秒，同时最多一项。 |
+| 进程重启 | 关键变化合并后写入一份最多 16 KiB 的 SystemUI 缓存。超过 24 小时的旧文件在下次加载时会被忽略。 |
+| 设置与导出 | 最近 16 条设置操作，报告只读取 24 小时内的记录。诊断弹窗处于前台时约每 5 秒刷新，关闭或离开前台后停止刷新。 |
+
+解锁后仍可能记录播放器变化。0.3.0 开发版的媒体查询和快照写入线程空闲 30 秒后退出。联网补词属于独立的歌词功能。
+
 ## 反馈
 
 首页标题下方会显示当前安装的版本号，反馈截图请保留这一行。出现问题后，在重启作用域前点首页右上角「⋮ → 诊断信息」，选择「复制诊断信息」或「保存为 TXT」。聊天软件可能截断长消息，建议发送 TXT 并附上操作步骤。诊断保留最近 256 条显示状态变化，不包含曲名、歌词正文、通知内容或文件路径。排查歌词来源时查看 `lyrics` 和 `bridge`，检查对唱声部标记时查看 `duet` 和 `rightRows`，排查封面清晰度时查看 `cover` 和分辨率。
@@ -108,7 +130,7 @@ RC.38 起，Android 16 和 17 会根据指纹、导航栏和底部控件的位�
 
 RC.34 的 Scene 布局记录会分别标注音乐胶囊（`mini`）和通知按钮（`notifyPill`）的位置。`stackLift` 是通知上移距离，`fpOverlap` 是播放器与指纹区域的垂直重叠高度，单位均为像素。反馈亮屏闪烁时请保留 `entry` 和 `layout#` 记录。反馈歌词中断时请附上 `lyrics timeline` 中的 `bind` 和 `live-gap` 记录。
 
-### RC.35 及后续版本诊断
+### 诊断字段
 
 复现后停留 5 秒再导出。排查音理音理时，先从无词曲目切到有词曲目，点开锁屏歌词页。报告只反映 SystemUI 收到的信号，无法直接确认播放器内部选了哪个平台、是否尝试发送歌词。无需扩大模块作用域。
 
@@ -132,11 +154,13 @@ RC.37 起，原生 Pixel 的过渡记录包含 `scene`。如果人脸识别通�
 使用 JDK 21、Android SDK 37.2。
 
 ```bash
-./gradlew :app:assembleDebug -PmcVersionName=0.2.0 -PmcVersionCode=200000 -PpixelSourceUrl=https://github.com/leyodr9000/music-lock-screen/tree/v0.2.0
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
 Windows 使用 `gradlew.bat`。APK 位于 `app/build/outputs/apk/debug/`。更多适配与发布说明见 [MD3E.md](MD3E.md)。
 
 ## 许可与致谢
+
+由 [leyodr9000](https://github.com/leyodr9000) 维护。感谢 [bqj6666](https://github.com/bqj6666) 的 [uwuAOSP 适配](https://github.com/leyodr9000/music-lock-screen/pull/1)。开发历史沿用旧仓库提交。
 
 本项目基于 [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 修改，按 [GNU AGPL v3](LICENSE) 分发。保留上游 [NOTICE](NOTICE) 和第三方许可。感谢 [zyl6932](https://github.com/zyl6932) 及原项目贡献者。修改说明见 [MD3E.md](MD3E.md)。

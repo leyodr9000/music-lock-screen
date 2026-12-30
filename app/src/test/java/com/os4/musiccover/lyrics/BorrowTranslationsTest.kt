@@ -94,8 +94,8 @@ class BorrowTranslationsTest {
     @Test
     fun theSwitchesChooseWhatIsDrawnUnder() {
         val l = line("ねぇ", 0, "呐", roma = "nee")
-        val trans = LockLyrics.BELOW_TRANS
-        val roma = LockLyrics.BELOW_ROMA
+        val trans = LyricLine.BELOW_TRANS
+        val roma = LyricLine.BELOW_ROMA
         assertEquals("呐", l.under(trans))
         assertEquals("nee", l.under(roma))
         assertEquals("nee" + 10.toChar() + "呐", l.under(trans or roma))
