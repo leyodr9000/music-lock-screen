@@ -30,21 +30,20 @@ final class SceneLayer {
     SceneLayer(ClassLoader loader,Class<?> modifier,Class<?> function,Object unit) throws Exception {
         this.function=function;
         this.unit=unit;
-        layer=method(loader.loadClass(GRAPHICS+"GraphicsLayerModifierKt"),"graphicsLayer",modifier,function);
+        layer=PixelReflect.method(loader.loadClass(GRAPHICS+"GraphicsLayerModifierKt"),"graphicsLayer",modifier,function);
         Class<?> state=loader.loadClass("androidx.compose.runtime.ParcelableSnapshotMutableFloatState");
         newState=constructor(state,float.class);
-        read=method(state,"getFloatValue");
-        write=method(state,"setFloatValue",float.class);
+        read=PixelReflect.method(state,"getFloatValue");
+        write=PixelReflect.method(state,"setFloatValue",float.class);
         Class<?> scope=loader.loadClass(GRAPHICS+"ReusableGraphicsLayerScope");
-        translate=method(scope,"setTranslationY",float.class);
-        try { setAlpha=method(scope,"setAlpha",float.class); }
-        catch (NoSuchMethodException ignored) {}
+        translate=PixelReflect.method(scope,"setTranslationY",float.class);
+        setAlpha=PixelReflect.optionalMethod(scope,"setAlpha",float.class);
         shape=loader.loadClass(GRAPHICS+"Shape");
-        setShape=method(scope,"setShape",shape);
-        setClip=method(scope,"setClip",boolean.class);
+        setShape=PixelReflect.method(scope,"setShape",shape);
+        setClip=PixelReflect.method(scope,"setClip",boolean.class);
         Class<?> path=loader.loadClass(GRAPHICS+"AndroidPath");
-        newPath=constructor(path,Path.class);
-        newOutline=constructor(loader.loadClass(GRAPHICS+"Outline$Generic"),path);
+        newPath=PixelReflect.constructorAccepting(path,Path.class);
+        newOutline=PixelReflect.constructorAccepting(loader.loadClass(GRAPHICS+"Outline$Generic"),path);
     }
 
     // Compose observes the state read in this block and updates the layer without

@@ -117,7 +117,7 @@ final class HalfScreenRows {
             View child=group.getChildAt(i);
             if (!child.getClass().getName().endsWith(".NotificationBackgroundView")) continue;
             try {
-                Method height=child.getClass().getMethod("getActualHeight$1");
+                Method height=PixelReflect.methodStartingWith(child.getClass(),"getActualHeight",int.class);
                 arrivals.add(new Arrival(row,child,height));
             } catch (ReflectiveOperationException ignored) {}
             return;
@@ -133,10 +133,24 @@ final class HalfScreenRows {
                 attempted=true;
                 ClassLoader loader=row.getClass().getClassLoader();
                 String pkg="com.android.systemui.statusbar.notification.";
-                Class<?> type=loader.loadClass(pkg+"SourceType$Companion$from$1");
-                source=type.getMethod("from",String.class).invoke(null,"MusicLockScreen");
-                round=loader.loadClass(pkg+"Roundable").getMethod("requestRoundness",
-                        float.class,float.class,type,boolean.class);
+                Class<?> paramType;
+                try {
+                    paramType=loader.loadClass(pkg+"SourceType$Companion$from$1");
+                    source=paramType.getMethod("from",String.class).invoke(null,"MusicLockScreen");
+                    round=loader.loadClass(pkg+"Roundable").getMethod("requestRoundness",
+                            float.class,float.class,paramType,boolean.class);
+                } catch (ClassNotFoundException | NoSuchMethodException unoptimized) {
+                    paramType=loader.loadClass(pkg+"SourceType");
+                    try {
+                        source=paramType.getMethod("from",String.class).invoke(null,"MusicLockScreen");
+                    } catch (NoSuchMethodException companion) {
+                        Class<?> companionType=loader.loadClass(pkg+"SourceType$Companion");
+                        Object instance=PixelReflect.field(paramType,"Companion").get(null);
+                        source=companionType.getMethod("from",String.class).invoke(instance,"MusicLockScreen");
+                    }
+                    round=loader.loadClass(pkg+"Roundable").getMethod("requestRoundness",
+                            float.class,float.class,paramType,boolean.class);
+                }
             }
             if (source==null || !round.getDeclaringClass().isInstance(row)) return;
             rounded.add(row);

@@ -543,7 +543,7 @@ final class PixelDock {
             unfold();
         }
         probeRows=probeTop=probeOpacity=-1;
-        Object container=host.entry.scene!=null ? host.root.findViewById(stackId) : host.mediaContainer.getParent();
+        Object container=host.entry.scene!=null ? findNotificationStack() : host.mediaContainer.getParent();
         if (!(container instanceof ViewGroup stack) || host.entry.scene!=null && !stack.isShown()) {
             halfRows.reset();
             positionStack(null,0);
@@ -603,7 +603,7 @@ final class PixelDock {
                     firstTop,dp,host.motion.open,host.pull);
         }
         if (host.entry.scene!=null && host.compactEnabled && host.motion.open<.28f
-                && Float.isFinite(firstTop) && stack.getId()==stackId) {
+                && Float.isFinite(firstTop) && isNotificationStack(stack)) {
             stack.getLocationInWindow(loc);
             int prior=stack==liftedStack && stack.getTop()==stackTop ? stackBase-stackTop : 0;
             distance=SceneLayout.lift(host.sceneBounds.top,host.sceneBounds.height(),
@@ -725,8 +725,34 @@ final class PixelDock {
         hideReturningRows(true);
     }
 
+    private boolean isNotificationStack(View view) {
+        return stackId>0 && view.getId()==stackId
+                || view.getClass().getName().endsWith(".NotificationStackScrollLayout");
+    }
+
+    private ViewGroup findNotificationStack() {
+        if (stackId>0 && host.root.findViewById(stackId) instanceof ViewGroup direct && direct.isShown()) {
+            return direct;
+        }
+        return findStack(host.root);
+    }
+
+    private ViewGroup findStack(View view) {
+        if (view==null || !view.isShown()) return null;
+        if (view instanceof ViewGroup group) {
+            if (isNotificationStack(group)) return group;
+            for (int i=0;i<group.getChildCount();i++) {
+                ViewGroup found=findStack(group.getChildAt(i));
+                if (found!=null) return found;
+            }
+        }
+        return null;
+    }
+
     void hideReturningRows(boolean mediaOnly) {
-        if (!(host.root.findViewById(stackId) instanceof ViewGroup stack)) return;
+        ViewGroup stack=host.entry.scene!=null ? findNotificationStack()
+                : (stackId>0 && host.root.findViewById(stackId) instanceof ViewGroup s ? s : null);
+        if (stack==null) return;
         for (int i=0;i<stack.getChildCount();i++) {
             View child=stack.getChildAt(i);
             String name=child.getClass().getName();

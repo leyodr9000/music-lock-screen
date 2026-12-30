@@ -203,9 +203,11 @@ final class DockPalette {
             try {
                 Class<?> ids=host.root.getClass().getClassLoader().loadClass(
                         "com.android.systemui.plugins.keyguard.ui.clocks.ClockViewIds");
-                Object instance=ids.getField("INSTANCE").get(null);
-                smallFaceId=(int)ids.getMethod("getLOCKSCREEN_CLOCK_VIEW_SMALL").invoke(instance);
-                largeFaceId=(int)ids.getMethod("getLOCKSCREEN_CLOCK_VIEW_LARGE").invoke(instance);
+                Object instance=null;
+                try { instance=ids.getField("INSTANCE").get(null); }
+                catch (NoSuchFieldException ignored) {}
+                smallFaceId=readClockViewId(ids,instance,"LOCKSCREEN_CLOCK_VIEW_SMALL");
+                largeFaceId=readClockViewId(ids,instance,"LOCKSCREEN_CLOCK_VIEW_LARGE");
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
         }
         int id=v.getId();
@@ -220,6 +222,20 @@ final class DockPalette {
             if (found!=null) return found;
         }
         return null;
+    }
+
+    private static int readClockViewId(Class<?> ids,Object instance,String name) {
+        try {
+            return (int)ids.getMethod("get"+name).invoke(instance);
+        } catch (ReflectiveOperationException | RuntimeException ignored) {}
+        java.lang.reflect.Field field=PixelReflect.optionalField(ids,name);
+        if (field!=null) {
+            try {
+                boolean isStatic=java.lang.reflect.Modifier.isStatic(field.getModifiers());
+                if (isStatic || instance!=null) return field.getInt(isStatic ? null : instance);
+            } catch (IllegalAccessException | RuntimeException ignored) {}
+        }
+        return 0;
     }
 
     private View viewClock() {

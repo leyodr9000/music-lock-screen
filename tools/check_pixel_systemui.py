@@ -73,16 +73,20 @@ view={
     ui+'statusbar.notification.stack.MediaContainerView':['parent Lcom/android/systemui/statusbar/notification/row/ExpandableView;'],
     ui+'media.controls.ui.view.MediaScrollView':['parent Landroid/widget/HorizontalScrollView;'],
     ui+'statusbar.notification.SourceType$Companion$from$1':['from(Ljava/lang/String;)Lcom/android/systemui/statusbar/notification/SourceType$Companion$from$1;'],
-    ui+'statusbar.notification.Roundable':['requestRoundness(FFLcom/android/systemui/statusbar/notification/SourceType$Companion$from$1;Z)Z'],
+    ui+'statusbar.notification.SourceType':['from(Ljava/lang/String;)Lcom/android/systemui/statusbar/notification/SourceType;'],
+    ui+'statusbar.notification.SourceType$Companion':['from(Ljava/lang/String;)Lcom/android/systemui/statusbar/notification/SourceType;'],
+    ui+'statusbar.notification.Roundable':[],
     ui+'statusbar.notification.row.ExpandableNotificationRow':['canViewBeDismissed()Z'],
-    ui+'statusbar.notification.row.NotificationBackgroundView':['getActualHeight$1()I']
+    ui+'statusbar.notification.row.NotificationBackgroundView':[]
 }
 stock={
+    media+'compose.MediaUiBehavior':[],
     compose+'graphics.GraphicsLayerModifierKt':['graphicsLayer(Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/Modifier;'],
-    'androidx.compose.runtime.ParcelableSnapshotMutableFloatState':['<init>(F)V','getFloatValue()F','setFloatValue(F)V'],
+    'androidx.compose.runtime.ParcelableSnapshotMutableFloatState':['<init>(F)V'],
+    'androidx.compose.runtime.SnapshotMutableFloatStateImpl':['getFloatValue()F','setFloatValue(F)V'],
     compose+'graphics.ReusableGraphicsLayerScope':['setTranslationY(F)V','setShape(Landroidx/compose/ui/graphics/Shape;)V','setClip(Z)V'],
     compose+'graphics.AndroidPath':['<init>(Landroid/graphics/Path;)V'],
-    compose+'graphics.Outline$Generic':['<init>(Landroidx/compose/ui/graphics/AndroidPath;)V'],
+    compose+'graphics.Outline$Generic':[],
     compose+'graphics.Shape':['createOutline-Pq9zytI(JLandroidx/compose/ui/unit/LayoutDirection;Landroidx/compose/ui/unit/Density;)Landroidx/compose/ui/graphics/Outline;'],
     ui+'scene.shared.model.SceneDataSourceDelegator':['getTransitionState()Lcom/android/compose/animation/scene/content/state/TransitionState;'],
     ui+'scene.shared.model.Scenes':['Lockscreen Lcom/android/compose/animation/scene/SceneKey;'],
@@ -97,13 +101,14 @@ stock={
     ui+'shade.NotificationShadeWindowState':['bouncerShowing Z','shadeOrQsExpanded Z'],
     scene:['<init>(Landroid/content/Context;Landroid/util/AttributeSet;)V',touch],
     ui+'keyguard.ui.viewmodel.KeyguardMediaViewModel':['isMediaVisible()Z','mediaUiBehavior Lcom/android/systemui/media/remedia/ui/compose/MediaUiBehavior;'],
-    media+'compose.MediaKt':['CardCarousel(Lcom/android/systemui/media/remedia/ui/viewmodel/MediaViewModel;Lcom/android/systemui/media/remedia/ui/compose/MediaPresentationStyle;Lcom/android/systemui/media/remedia/ui/compose/MediaUiBehavior;Lkotlin/jvm/functions/Function0;Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcom/android/compose/animation/scene/ContentScope;Landroidx/compose/foundation/shape/RoundedCornerShape;Landroidx/compose/runtime/Composer;I)V'],
+    media+'compose.MediaKt':[],
     media+'viewmodel.MediaViewModel':['getCards()Ljava/util/List;','getCurrentIndex()I'],
-    media+'viewmodel.MediaViewModel$cards$2$1$1':['$isCurrentSession Z','title Ljava/lang/String;','$session Lcom/android/systemui/media/remedia/domain/interactor/MediaInteractorImpl$toMediaSessionModel$1;'],
-    ui+'media.remedia.domain.interactor.MediaInteractorImpl$toMediaSessionModel$1':['$dataModel Lcom/android/systemui/media/remedia/data/model/MediaDataModel;'],
+    media+'viewmodel.MediaCardViewModel':['getTitle()Ljava/lang/String;'],
+    media+'viewmodel.MediaViewModel$cards$2$1$1':[],
+    ui+'media.remedia.domain.model.MediaSessionModel':[],
     ui+'common.shared.model.Icon$Loaded':['drawable Landroid/graphics/drawable/Drawable;'],
-    ui+'media.remedia.data.model.MediaDataModel':['packageName Ljava/lang/String;','background Lcom/android/systemui/common/shared/model/Icon;','token Landroid/media/session/MediaSession$Token;'],
-    compose+'layout.LayoutCoordinates':['isAttached$1()Z'],
+    ui+'media.remedia.data.model.MediaDataModel':['token Landroid/media/session/MediaSession$Token;'],
+    compose+'layout.LayoutCoordinates':[],
     compose+'layout.LayoutCoordinatesKt':['boundsInWindow(Landroidx/compose/ui/layout/LayoutCoordinates;Z)Landroidx/compose/ui/geometry/Rect;'],
     compose+'layout.OnGloballyPositionedModifierKt':['onGloballyPositioned(Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/Modifier;'],
     compose+'geometry.Rect':['left F','top F','right F','bottom F'],
@@ -139,6 +144,9 @@ def check_view_resources(apk, aapt2):
     for item in failures: print('MISSING',*item)
     return not failures
 
+def has_any(found, options):
+    return any(item in found.get(name,set()) for name,item in options)
+
 def check(apk,aapt2=None):
     found={}
     with zipfile.ZipFile(apk) as z:
@@ -154,9 +162,127 @@ def check(apk,aapt2=None):
                 if length<120: raise ValueError('Bad DEX size')
                 base+=length
     mode=stock if scene in found and media+'compose.MediaKt' in found else view
-    expected=[(name,item) for group in (common,mode) for name,items in group.items() for item in items]
-    missing=[(name,item) for name,item in expected if item not in found.get(name,set())]
+    skip_legacy_bouncer = mode is stock and has_any(found, [(ui+'shade.NotificationShadeWindowState','bouncerShowing Z')])
+    expected=[]
+    missing=[]
+    optional_stock={
+        ui+'scene.shared.model.Scenes',
+        'com.android.compose.animation.scene.content.state.TransitionState$Idle',
+        'androidx.compose.runtime.SnapshotMutableFloatStateImpl',
+        ui+'keyguard.ui.viewmodel.KeyguardMediaViewModel',
+        media+'viewmodel.MediaViewModel',
+        compose+'layout.LayoutCoordinatesKt',
+        media+'viewmodel.MediaCardViewModel',
+        ui+'media.remedia.domain.model.MediaSessionModel',
+        ui+'media.remedia.data.model.MediaDataModel',
+    }
+    for group in (common,mode):
+        for name,items in group.items():
+            if group is view and name in (ui+'statusbar.notification.SourceType$Companion$from$1',
+                                          ui+'statusbar.notification.SourceType',
+                                          ui+'statusbar.notification.SourceType$Companion'):
+                continue
+            if skip_legacy_bouncer and name in ('com.android.keyguard.KeyguardUpdateMonitor',):
+                continue
+            if group is stock and name in optional_stock:
+                continue
+            for item in items:
+                if skip_legacy_bouncer and name==controller and item.startswith('mKeyguardUpdateMonitor '):
+                    continue
+                expected.append((name,item))
+                if item not in found.get(name,set()):
+                    missing.append((name,item))
+    if mode is view:
+        source_opts=[
+            (ui+'statusbar.notification.SourceType$Companion$from$1','from(Ljava/lang/String;)Lcom/android/systemui/statusbar/notification/SourceType$Companion$from$1;'),
+            (ui+'statusbar.notification.SourceType','from(Ljava/lang/String;)Lcom/android/systemui/statusbar/notification/SourceType;'),
+            (ui+'statusbar.notification.SourceType$Companion','from(Ljava/lang/String;)Lcom/android/systemui/statusbar/notification/SourceType;'),
+        ]
+        expected.append((ui+'statusbar.notification.SourceType','from(String)'))
+        if not has_any(found,source_opts): missing.append((ui+'statusbar.notification.SourceType','from(String)'))
+        round_opts=[
+            (ui+'statusbar.notification.Roundable','requestRoundness(FFLcom/android/systemui/statusbar/notification/SourceType$Companion$from$1;Z)Z'),
+            (ui+'statusbar.notification.Roundable','requestRoundness(FFLcom/android/systemui/statusbar/notification/SourceType;Z)Z'),
+        ]
+        expected.append((ui+'statusbar.notification.Roundable','requestRoundness(...)'))
+        if not has_any(found,round_opts): missing.append((ui+'statusbar.notification.Roundable','requestRoundness(...)'))
+        bg_opts=[
+            (ui+'statusbar.notification.row.NotificationBackgroundView','getActualHeight$1()I'),
+            (ui+'statusbar.notification.row.NotificationBackgroundView','getActualHeight()I'),
+        ]
+        expected.append((ui+'statusbar.notification.row.NotificationBackgroundView','getActualHeight()I'))
+        if not has_any(found,bg_opts): missing.append((ui+'statusbar.notification.row.NotificationBackgroundView','getActualHeight()I'))
     if mode is stock:
+        kmvm=ui+'keyguard.ui.viewmodel.KeyguardMediaViewModel'
+        kmvm_members=found.get(kmvm,set())
+        expected.append((kmvm,'isMediaVisible or isMediaVisible$delegate'))
+        if not any(m=='isMediaVisible()Z' or m.startswith('isMediaVisible$delegate ') for m in kmvm_members):
+            missing.append((kmvm,'isMediaVisible or isMediaVisible$delegate'))
+        expected.append((kmvm,'mediaUiBehavior'))
+        behavior_type='Lcom/android/systemui/media/remedia/ui/compose/MediaUiBehavior;'
+        behavior_member=any(
+            m.endswith(' '+behavior_type) or m.startswith('getMediaUiBehavior()'+behavior_type)
+            for m in kmvm_members
+        )
+        behavior_class=ui+'media.remedia.ui.compose.MediaUiBehavior' in found
+        behavior_carousel=any(
+            m.startswith('CardCarousel(') and behavior_type in m
+            for m in found.get(media+'compose.MediaKt',set())
+        )
+        if not behavior_member and not (behavior_class and behavior_carousel):
+            missing.append((kmvm,'mediaUiBehavior'))
+        mvm=media+'viewmodel.MediaViewModel'
+        mvm_members=found.get(mvm,set())
+        expected.append((mvm,'getCards() or cards$delegate'))
+        if not any(m=='getCards()Ljava/util/List;' or m.startswith('cards$delegate ') for m in mvm_members):
+            missing.append((mvm,'getCards() or cards$delegate'))
+        expected.append((mvm,'getCurrentIndex() or currentIndex$delegate'))
+        if not any(m=='getCurrentIndex()I' or m.startswith('currentIndex$delegate ') for m in mvm_members):
+            missing.append((mvm,'getCurrentIndex() or currentIndex$delegate'))
+        expected.append((compose+'layout.LayoutCoordinatesKt','boundsInWindow(coords[,clip])'))
+        if not has_any(found,[
+            (compose+'layout.LayoutCoordinatesKt','boundsInWindow(Landroidx/compose/ui/layout/LayoutCoordinates;Z)Landroidx/compose/ui/geometry/Rect;'),
+            (compose+'layout.LayoutCoordinatesKt','boundsInWindow(Landroidx/compose/ui/layout/LayoutCoordinates;)Landroidx/compose/ui/geometry/Rect;'),
+        ]):
+            missing.append((compose+'layout.LayoutCoordinatesKt','boundsInWindow(coords[,clip])'))
+        card_present = media+'viewmodel.MediaCardViewModel' in found or media+'viewmodel.MediaViewModel$cards$2$1$1' in found
+        expected.append((media+'viewmodel.MediaCardViewModel','or MediaViewModel$cards$2$1$1'))
+        if not card_present:
+            print('Card model: runtime field fallback (R8 class merge)')
+        for getter in ('getFloatValue()F','setFloatValue(F)V'):
+            expected.append(('androidx.compose.runtime.ParcelableSnapshotMutableFloatState',getter))
+            if not has_any(found,[
+                ('androidx.compose.runtime.ParcelableSnapshotMutableFloatState',getter),
+                ('androidx.compose.runtime.SnapshotMutableFloatStateImpl',getter),
+            ]):
+                missing.append(('androidx.compose.runtime.ParcelableSnapshotMutableFloatState',getter))
+        expected.append((compose+'graphics.Outline$Generic','<init>(Path|AndroidPath)'))
+        if not has_any(found,[
+            (compose+'graphics.Outline$Generic','<init>(Landroidx/compose/ui/graphics/AndroidPath;)V'),
+            (compose+'graphics.Outline$Generic','<init>(Landroidx/compose/ui/graphics/Path;)V'),
+        ]):
+            missing.append((compose+'graphics.Outline$Generic','<init>(Path|AndroidPath)'))
+        expected.append((compose+'layout.LayoutCoordinates','isAttached()Z'))
+        if not has_any(found,[
+            (compose+'layout.LayoutCoordinates','isAttached$1()Z'),
+            (compose+'layout.LayoutCoordinates','isAttached()Z'),
+        ]):
+            missing.append((compose+'layout.LayoutCoordinates','isAttached()Z'))
+        expected.append((ui+'scene.shared.model.Scenes','Lockscreen'))
+        if not has_any(found,[
+            (ui+'scene.shared.model.Scenes','Lockscreen Lcom/android/compose/animation/scene/SceneKey;'),
+            (ui+'scene.shared.model.Scenes','getLockscreen()Lcom/android/compose/animation/scene/SceneKey;'),
+        ]):
+            missing.append((ui+'scene.shared.model.Scenes','Lockscreen'))
+        for field_name,getter_name in [
+            ('currentScene Lcom/android/compose/animation/scene/SceneKey;','getCurrentScene()Lcom/android/compose/animation/scene/SceneKey;'),
+            ('currentOverlays ', 'getCurrentOverlays()Ljava/util/Set;'),
+        ]:
+            idle_cls='com.android.compose.animation.scene.content.state.TransitionState$Idle'
+            expected.append((idle_cls,field_name.strip()))
+            idle_members=found.get(idle_cls,set())
+            if not any(m==getter_name or (field_name.endswith(' ') and m.startswith(field_name)) or m==field_name for m in idle_members):
+                missing.append((idle_cls,field_name.strip()))
         init=(scene,'init(...SceneDataSourceDelegator...)')
         expected.append(init)
         if not any(m.startswith('init(') and '/SceneDataSourceDelegator;' in m for m in found[scene]):
@@ -166,6 +292,15 @@ def check(apk,aapt2=None):
         print('Location-aware Media overloads:',len(signatures))
         if not signatures: missing.append((media+'compose.MediaKt','Media(...MediaUiBehavior...Media$Location...)'))
         expected.append((media+'compose.MediaKt','Media'))
+        carousels=[m for m in found.get(media+'compose.MediaKt',set()) if m.startswith('CardCarousel(')
+                   and 'Lcom/android/systemui/media/remedia/ui/viewmodel/MediaViewModel;' in m
+                   and 'Lcom/android/systemui/media/remedia/ui/compose/MediaUiBehavior;' in m
+                   and 'Landroidx/compose/ui/Modifier;' in m
+                   and 'Landroidx/compose/runtime/Composer;I' in m
+                   and m.endswith(')V')]
+        print('CardCarousel overloads:',len(carousels))
+        expected.append((media+'compose.MediaKt','CardCarousel'))
+        if not carousels: missing.append((media+'compose.MediaKt','CardCarousel(...MediaViewModel...MediaUiBehavior...Modifier...Composer...I)V'))
     print(apk, 'Scene' if mode is stock else 'View',len(expected)-len(missing),'/',len(expected))
     for item in missing: print('MISSING',*item)
     layouts_ok=mode is stock or not aapt2 or check_view_resources(apk,aapt2)

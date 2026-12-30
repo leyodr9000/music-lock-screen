@@ -23,6 +23,8 @@ final class DockColors {
     }
 
     static boolean pluginFace(String name) {
+        if (name.startsWith("org.uwuaosp.clock.")
+                && (name.endsWith("Renderer") || name.endsWith("View"))) return true;
         return name.startsWith("com.android.systemui.clocks.") &&
                 (name.endsWith("ClockViewGroup") || name.endsWith("ClockSmallViewGroup")
                 || name.endsWith(".CustomDigitalTextView") || name.endsWith(".LottieDigitalTextView"));

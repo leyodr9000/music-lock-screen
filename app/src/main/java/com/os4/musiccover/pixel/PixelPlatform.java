@@ -12,6 +12,38 @@ enum PixelPlatform {
         };
     }
 
+    static Boolean sceneEnabled(ClassLoader loader) {
+        try {
+            Class<?> flags = loader.loadClass("com.android.systemui.Flags");
+            java.lang.reflect.Method m = flags.getMethod("sceneContainer");
+            if (java.lang.reflect.Modifier.isStatic(m.getModifiers()) && m.getReturnType() == boolean.class) {
+                boolean enabled = Boolean.TRUE.equals(m.invoke(null));
+                if (!enabled) return Boolean.FALSE;
+                try {
+                    Class<?> wrapper = loader.loadClass("com.android.systemui.scene.shared.flag.SceneContainerFlag");
+                    java.lang.reflect.Field variant = PixelReflect.optionalField(wrapper, "isEnabledOnVariant");
+                    if (variant != null && java.lang.reflect.Modifier.isStatic(variant.getModifiers())
+                            && variant.getType() == boolean.class && !variant.getBoolean(null)) {
+                        return Boolean.FALSE;
+                    }
+                } catch (ReflectiveOperationException | RuntimeException ignored) {}
+                return Boolean.TRUE;
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+        try {
+            Class<?> wrapper = loader.loadClass("com.android.systemui.scene.shared.flag.SceneContainerFlag");
+            java.lang.reflect.Method m = wrapper.getMethod("isEnabled");
+            if (java.lang.reflect.Modifier.isStatic(m.getModifiers()) && m.getReturnType() == boolean.class) {
+                return Boolean.TRUE.equals(m.invoke(null));
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {}
+        return null;
+    }
+
+    static boolean shouldTryScene(PixelPlatform platform, Boolean sceneFlag) {
+        return platform == AUTO && !Boolean.FALSE.equals(sceneFlag);
+    }
+
     Class<?> viewRoot(ClassLoader loader) throws ReflectiveOperationException {
         if (this==UNSUPPORTED) throw new ClassNotFoundException("Unsupported Android version");
         Class<?> root=loader.loadClass("com.android.systemui.shade.NotificationShadeWindowView");

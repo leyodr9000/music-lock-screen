@@ -25,6 +25,13 @@ final class BouncerState {
                     flag(monitor.getType(),"mPrimaryBouncerFullyShown"));
         }
     }
+    static BouncerState resolveOptional(Class<?> type) throws ReflectiveOperationException {
+        try {
+            return resolve(type);
+        } catch (NoSuchFieldException absent) {
+            return null;
+        }
+    }
     private BouncerState(Field monitor,Field showing,Field fullyShown) {
         this.monitor=monitor;
         this.showing=showing;
