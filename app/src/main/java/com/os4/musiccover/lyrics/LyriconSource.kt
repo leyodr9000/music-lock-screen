@@ -261,7 +261,7 @@ object LyriconSource {
                     changed
                 }
                 PixelLyrics.note("song owner=${LyricTrace.player(sPlayer)} rows=${song?.lyrics?.size ?: 0} changed=$changed")
-                if (changed && !song?.lyrics.isNullOrEmpty()) LockLyrics.onProviderLyrics()
+                if (changed && !song?.lyrics.isNullOrEmpty()) PixelLyrics.onPayload()
             } catch (t: Throwable) {
                 sError = t.toString()
             }

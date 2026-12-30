@@ -1,6 +1,4 @@
 package com.os4.musiccover.lyrics;
-import com.os4.musiccover.Settings;
-import com.os4.musiccover.Main;
 import com.os4.musiccover.Gen;
 import com.os4.musiccover.Xp;
 import android.media.MediaMetadata;
@@ -41,6 +39,10 @@ import java.util.concurrent.TimeUnit;
  * long enough to be felt.
  */
 public final class LyricSource {
+    static volatile android.content.Context appContext;
+    static volatile boolean onlineEnabled, translationEnabled;
+    // The current settings UI has no independent romanization switch.
+    private static final boolean romanizationEnabled = false;
 
     /** Nothing was found, by any route. */
     static final int SRC_NONE = 0;
@@ -349,7 +351,7 @@ public final class LyricSource {
                     sRefPayload = payload;
                 }
                 Xp.log("[MCLyric] " + pkg + " sent " + payload.length() + " chars for " + ref);
-                Main.main().post(LockLyrics::onSessionPayload);
+                Gen.mainHandler().post(PixelLyrics::onPayload);
             }
         });
         return null;
@@ -811,7 +813,7 @@ public final class LyricSource {
      * anything, and the artwork prefetch shares neither the thread nor the wait.
      */
     public static void warm(String id, String dir, String title, String artist) {
-        if (!Settings.LYRIC_ONLINE.on()) return;
+        if (!onlineEnabled) return;
         final int gen = --sWarmGen;
         if (id != null && dir != null) {
             String key = dir + '/' + id;
@@ -931,10 +933,10 @@ public final class LyricSource {
         // requests go on holding pool threads for a song nobody is listening to.
         final int gen = ++sLoadGen;
         // Held now, on the caller's thread, because the worker below has no way to reach one.
-        final android.content.Context ctx = Main.sAppCtx;
+        final android.content.Context ctx = LyricSource.appContext;
         final MediaController controller = c;
         // Read once: a switch flipped mid-lookup starts a lookup of its own (LockLyrics.setOnline).
-        final boolean online = Settings.LYRIC_ONLINE.on();
+        final boolean online = onlineEnabled;
         if (audit!=null) audit.path.append(" catalogId=").append(id!=null).append(" query=").append(q!=null)
                 .append(" network=").append(online);
         if (info == null && id == null && q == null && ctx == null) {
@@ -1073,8 +1075,8 @@ public final class LyricSource {
             hasRoma |= l.roma != null;
         }
         boolean[] want = {
-                Settings.LYRIC_TRANS.on() && !hasTrans && LyricParse.foreign(r.lines),
-                Settings.LYRIC_ROMA.on() && !hasRoma && LyricParse.romanisable(r.lines),
+                translationEnabled && !hasTrans && LyricParse.foreign(r.lines),
+                romanizationEnabled && !hasRoma && LyricParse.romanisable(r.lines),
         };
         if (!want[0] && !want[1]) return;
         final int own = r.source;
@@ -1771,7 +1773,7 @@ public final class LyricSource {
 
     private static void onMain(final Callback cb, final List<LyricLine> lines,
                                final String why, final int source) {
-        Main.main().post(new Runnable() {
+        Gen.mainHandler().post(new Runnable() {
             @Override
             public void run() {
                 cb.onLines(lines, why, source);

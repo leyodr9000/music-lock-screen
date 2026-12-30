@@ -4,6 +4,7 @@ import android.media.MediaMetadata;
 
 /** Neri can mirror a timed line into the AVRCP title instead of the song name. */
 public final class NeriMetadata {
+    static final String PACKAGE="moe.ouom.neriplayer";
     public final String song,artist,line,card,translation;
 
     private NeriMetadata(String song,String artist,String line,String card,String translation) {
@@ -15,7 +16,7 @@ public final class NeriMetadata {
     }
 
     public static NeriMetadata from(String pkg,MediaMetadata m) {
-        if (!"moe.ouom.neriplayer".equals(pkg) || m==null) return null;
+        if (!PACKAGE.equals(pkg) || m==null) return null;
         return parse(m.getString(MediaMetadata.METADATA_KEY_TITLE),
                 m.getString(MediaMetadata.METADATA_KEY_ARTIST),
                 m.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),

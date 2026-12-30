@@ -29,6 +29,9 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.libxposed.api.XposedInterface;
@@ -50,6 +53,15 @@ import io.github.libxposed.api.XposedInterface;
  * covered - it is never hot reloaded.
  */
 public final class Gen {
+
+    // Lazy initialization lets parser tests run without an Android Looper.
+    private static final class MainThread {
+        static final Handler HANDLER = liveHandler();
+    }
+
+    public static Handler mainHandler() {
+        return MainThread.HANDLER;
+    }
 
     private Gen() {
     }
@@ -84,7 +96,7 @@ public final class Gen {
             return true;
         }
         java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
-        // A plain Handler, not Main.main(): that one drops everything once this generation is no
+        // A plain Handler, not mainHandler(): that one drops everything once this generation is no
         // longer live, and the retirement's own step is posted after retired is set.
         if (!new Handler(android.os.Looper.getMainLooper()).post(() -> {
             try {
@@ -176,7 +188,7 @@ public final class Gen {
             task.run();
             return refusal[0];
         }
-        // A plain Handler, not Main.main(): the task sets retired, and that one drops what is
+        // A plain Handler, not mainHandler(): the task sets retired, and that one drops what is
         // queued on it once this generation is no longer live.
         if (!new Handler(android.os.Looper.getMainLooper()).post(task)) {
             return "the main thread is not running";
@@ -334,7 +346,7 @@ public final class Gen {
     private static void sweepNow(boolean dryRun) {
         for (java.util.Map.Entry<Runnable, MainPost> e : MAIN_POSTED.entrySet()) {
             try {
-                Main.main().removeCallbacks(e.getValue());
+                mainHandler().removeCallbacks(e.getValue());
             } catch (Throwable ignored) {
             }
         }
@@ -344,7 +356,7 @@ public final class Gen {
         // queued card-gone timer would call into the generation that just let go. This Handler
         // is the module's own; no OEM message is on it.
         try {
-            Main.main().removeCallbacksAndMessages(null);
+            mainHandler().removeCallbacksAndMessages(null);
         } catch (Throwable ignored) {
         }
         // Handlers the features made for themselves (DateStatus, the shade's frame driver, the
@@ -927,7 +939,7 @@ public final class Gen {
      * A main-looper Handler that delivers nothing once this generation is retired or inert. The
      * sweep clears the queues it knows of, but a thread of ours that was mid-lookup at retirement
      * finishes later and posts its answer then; delivered, it would run this generation's code
-     * against the host the next one now owns (Main.main() is one of these too).
+     * against the host the next one now owns (mainHandler() is one of these too).
      */
     static android.os.Handler liveHandler() {
         return liveHandler(android.os.Looper.getMainLooper());
@@ -978,7 +990,7 @@ public final class Gen {
         if (runInTeardown(r)) return true;
         if (quiescing || inert) return false;
         MainPost g = mainGuarded(r);
-        if (Main.main().post(g)) return true;
+        if (mainHandler().post(g)) return true;
         unguard(g);
         return false;
     }
@@ -989,7 +1001,7 @@ public final class Gen {
         if (ms <= 0L && runInTeardown(r)) return true;
         if (quiescing || inert) return false;
         MainPost g = mainGuarded(r);
-        if (Main.main().postDelayed(g, ms)) return true;
+        if (mainHandler().postDelayed(g, ms)) return true;
         unguard(g);
         return false;
     }
@@ -1000,7 +1012,7 @@ public final class Gen {
      */
     public static void removeCallbacks(Runnable r) {
         MainPost g = MAIN_POSTED.remove(r);
-        Main.main().removeCallbacks(g == null ? r : g);
+        mainHandler().removeCallbacks(g == null ? r : g);
     }
 
     private static MainPost mainGuarded(Runnable r) {
@@ -1116,6 +1128,19 @@ public final class Gen {
         });
         executors.add(e);
         return e;
+    }
+
+    /** Serial worker for occasional diagnostic requests. No thread remains after idle timeout. */
+    public static ExecutorService diagnosticWorker(String name) {
+        ThreadPoolExecutor worker = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(), task -> {
+                    Thread thread = new Thread(guarded(task), name);
+                    thread.setDaemon(true);
+                    thread.setPriority(Thread.MIN_PRIORITY);
+                    return thread;
+                });
+        executors.add(worker);
+        return worker;
     }
 
     public static ExecutorService executor(String name, int threads, int priority, boolean daemon) {

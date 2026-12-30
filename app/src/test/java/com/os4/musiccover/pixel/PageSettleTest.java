@@ -8,6 +8,34 @@ public class PageSettleTest {
     private final PageSettle guard=new PageSettle();
     private final Object card=new Object();
 
+    @Test public void waitsForTheLastPixelAndSamePageAcrossFrames() {
+        assertFalse(guard.centered(card,2,0));
+        assertFalse(guard.centered(card,1,35));
+        assertFalse(guard.centered(card,0,70));
+        assertFalse(guard.centered(card,0,117));
+        assertTrue(guard.centered(card,0,118));
+        Object replacement=new Object();
+        assertFalse(guard.centered(replacement,0,119));
+        assertTrue(guard.centered(replacement,0,167));
+    }
+
+    @Test public void touchOrAnotherFlingCancelsThePreviousLanding() {
+        assertFalse(guard.centered(card,0,10));
+        guard.interrupt();
+        assertFalse(guard.centered(card,0,250));
+        guard.reset();
+        assertFalse(guard.centered(card,0,500));
+        assertTrue(guard.centered(card,0,548));
+    }
+
+    @Test public void sceneWaitsForStableSelectionAndIndex() {
+        assertFalse(guard.centered("music",0,0));
+        assertFalse(guard.centered("music",1,44));
+        assertFalse(guard.centered("video",1,80));
+        assertFalse(guard.centered("music",0,112));
+        assertTrue(guard.centered(new String("music"),0,160));
+    }
+
     @Test public void deletedFirstPageRequestsFreshLayoutBeforeAligning() {
         assertEquals(WAIT,guard.check(card,1148,1096,0));
         assertEquals(LAYOUT,guard.check(card,1148,1096,80));

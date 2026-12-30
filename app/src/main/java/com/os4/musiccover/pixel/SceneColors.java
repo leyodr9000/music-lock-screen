@@ -1,5 +1,7 @@
 package com.os4.musiccover.pixel;
 
+import com.os4.musiccover.SystemColors;
+
 import android.graphics.*;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.*;
@@ -12,14 +14,21 @@ final class SceneColors {
     private final Field internal;
     private final Constructor<?> state;
     private final Class<?> function;
-    private final Object unit, defaultModifier;
+    private final Object unit, emptyModifier;
     final Filter art,buttons;
+    private final SceneMedia scene;
+    private int keptSides;
+    private float middle;
+    private SceneLayer.Binding shortcuts;
+    private Method then;
+    private Object prefix;
 
-    SceneColors(ClassLoader loader) throws Exception {
+    SceneColors(ClassLoader loader,SceneMedia scene) throws Exception {
+        this.scene=scene;
         function=loader.loadClass("kotlin.jvm.functions.Function1");
         unit=PixelReflect.field(loader.loadClass("kotlin.Unit"),"INSTANCE").get(null);
         Class<?> modifier=loader.loadClass("androidx.compose.ui.Modifier");
-        defaultModifier=resolveDefaultModifier(loader,modifier);
+        emptyModifier=resolveDefaultModifier(loader,modifier);
         decorate=PixelReflect.method(loader.loadClass("androidx.compose.ui.draw.DrawModifierKt"),
                 "drawWithContent",modifier,function);
         Class<?> value=loader.loadClass("androidx.compose.runtime.ParcelableSnapshotMutableFloatState");
@@ -37,6 +46,23 @@ final class SceneColors {
         internalGetter=internal==null ? PixelReflect.method(androidCanvas,"getInternalCanvas") : null;
         art=new Filter();
         buttons=new Filter();
+        // Prepend the transform to move touch handling along with the drawing.
+        // Never translate the Scene root, media layer or sensor.
+        try {
+            if (emptyModifier==null) return;
+            SceneLayer layer=new SceneLayer(loader,modifier,function,unit);
+            then=modifier.getDeclaredMethod("then",modifier);
+            then.setAccessible(true);
+            SceneLayer.Binding binding=layer.new Binding();
+            prefix=binding.wrap(emptyModifier);
+            shortcuts=binding;
+        } catch (ReflectiveOperationException unavailable) { prefix=null; }
+    }
+
+    void moveShortcuts(int dy,float opacity) {
+        if (shortcuts==null) return;
+        shortcuts.fade(Math.round(255*opacity));
+        shortcuts.move(dy,0,0,0,0,0);
     }
 
     private static Object resolveDefaultModifier(ClassLoader loader,Class<?> modifier) {
@@ -52,7 +78,7 @@ final class SceneColors {
     final class Filter {
         private final Paint paint=new Paint();
         private final Object revision,block;
-        private int color,weight,generation,wraps,draws;
+        private int color,weight,generation,wraps,draws,defaults,missing;
         private boolean failed;
         boolean installed;
         int parents,children,hits;
@@ -64,43 +90,74 @@ final class SceneColors {
 
         Filter() throws Exception {
             revision=state.newInstance(0f);
-            block=Proxy.newProxyInstance(function.getClassLoader(),new Class<?>[]{function},(p,m,args)->{
+            block=callback(scope -> render(scope,Float.NaN));
+        }
+
+        private interface Action { void run(Object value) throws Throwable; }
+
+        private Object callback(Action action) {
+            return Proxy.newProxyInstance(function.getClassLoader(),new Class<?>[]{function},(p,m,args)->{
                 switch (m.getName()) {
                     case "hashCode": return System.identityHashCode(p);
                     case "equals": return p==args[0];
                     case "toString": return "MusicLockScreenColor";
-                    case "invoke": render(args[0]); return unit;
+                    case "invoke": action.run(args[0]); return unit;
                     default: return null;
                 }
             });
         }
 
-        Object[] wrap(List<?> args,int index) { return wrap(args,index,-1); }
+        // Compose may pass the very same Modifier to both shortcuts. Keep the
+        // measured position on each decoration, never on that shared Modifier.
+        private final class Shortcut {
+            float x=Float.NaN;
+            void placed(Object coordinates) {
+                float next=scene.shortcutCenter(coordinates);
+                boolean changed=SystemColors.keepShortcut(keptSides,x,middle)
+                        !=SystemColors.keepShortcut(keptSides,next,middle);
+                x=next;
+                if (changed && weight>0) invalidate();
+            }
+            Object wrap(Object source) throws ReflectiveOperationException {
+                Object placed=scene.observeShortcut(source,callback(this::placed));
+                Object result=decorate.invoke(null,placed,callback(scope -> render(scope,x)));
+                return prefix==null ? result : then.invoke(prefix,result);
+            }
+        }
 
-        Object[] wrap(List<?> args,int index,int defaultMaskSlot) {
+        private void invalidate() {
+            try { write.invoke(revision,(float)++generation); }
+            catch (ReflectiveOperationException | RuntimeException ignored) { failed=true; }
+        }
+
+        Object[] wrap(List<?> args,SceneColorRoute route) {
             if (failed) return null;
-            boolean defaulted=isDefaulted(args,index,defaultMaskSlot);
-            Object source=resolveSource(args,index,defaulted,defaultModifier);
-            if (source==null) return null;
+            // Pixel supplies null with the default bit set. Supply the same
+            // empty Modifier Compose would select, then clear only that bit.
+            boolean useDefault=this==buttons && route.defaultModifier(args);
+            Object source=resolveSource(args,route.slot,useDefault,emptyModifier);
+            if (source==null) { missing++; return null; }
             try {
                 Object wrapped=result.get();
                 if (source==wrapped) return null;
-                if (last.get()!=source || wrapped==null) {
-                    wrapped=decorate.invoke(null,source,block);
+                if (this==buttons || last.get()!=source || wrapped==null) {
+                    wrapped=this==buttons ? new Shortcut().wrap(source) : decorate.invoke(null,source,block);
                     last=new WeakReference<>(source);
                     result=new WeakReference<>(wrapped);
                 }
+                Object[] copy=route.replaceModifier(args,wrapped);
+                if (useDefault) defaults++;
                 wraps++;
-                return replaceArg(args,index,defaultMaskSlot,defaulted,wrapped);
-            } catch (Throwable t) { failed=true; return null; }
+                return copy;
+            } catch (Throwable t) { failedAt("wrap",t); failed=true; return null; }
         }
 
-        private void render(Object scope) throws Throwable {
+        private void render(Object scope,float x) throws Throwable {
             int save=-1;
             Canvas c=null;
             try {
                 read.invoke(revision);
-                if (!failed && weight>0) {
+                if (!failed && weight>0 && (this!=buttons || !SystemColors.keepShortcut(keptSides,x,middle))) {
                     Object holder=canvas.invoke(context.invoke(scope));
                     c=(Canvas)(internal!=null ? internal.get(holder) : internalGetter.invoke(holder));
                     long dimensions=(long)size.invoke(scope);
@@ -110,7 +167,7 @@ final class SceneColors {
                         draws++;
                     }
                 }
-            } catch (Throwable unavailable) { failed=true; }
+            } catch (Throwable unavailable) { failedAt("render",unavailable); failed=true; }
             try { draw.invoke(scope); }
             catch (InvocationTargetException error) { throw error.getCause(); }
             finally { if (save>=0) c.restoreToCount(save); }
@@ -130,11 +187,18 @@ final class SceneColors {
 
         String status() {
             return (failed?"failed":installed?"hooked":"missing")+"/"+wraps+"/"+draws+"/"+weight
-                    +"["+stage+",p="+parents+",c="+children+",hits="+hits+"]";
+                    +"["+stage+",p="+parents+",c="+children+",hits="+hits
+                    +",defaults="+defaults+",missing="+missing+"]";
         }
     }
 
-    void update(int surface,int alpha,int accent,int weight) {
+    void update(int surface,int alpha,int accent,int weight,int mask,float center) {
+        int sides=mask&SystemColors.SHORTCUTS;
+        if (keptSides!=sides || middle!=center) {
+            keptSides=sides;
+            middle=center;
+            if (buttons.installed && buttons.weight>0) buttons.invalidate();
+        }
         art.apply(surface,alpha);
         buttons.apply(accent,weight);
     }
@@ -147,9 +211,7 @@ final class SceneColors {
     }
 
     static Object resolveSource(List<?> args,int index,boolean defaulted,Object fallback) {
-        Object source=args.get(index);
-        if (source!=null) return source;
-        return defaulted ? fallback : null;
+        return defaulted ? fallback : args.get(index);
     }
 
     static Object[] replaceArg(List<?> args,int index,int defaultMaskSlot,boolean defaulted,Object wrapped) {

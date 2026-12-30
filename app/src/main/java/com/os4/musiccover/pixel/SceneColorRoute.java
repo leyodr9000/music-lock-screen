@@ -11,10 +11,24 @@ final class SceneColorRoute {
     final Method method;
     final int slot;
     final int defaultMaskSlot;
-    private SceneColorRoute(Method method,int slot,int defaultMaskSlot) {
+    private SceneColorRoute(Method method,int slot,int composer) {
         this.method=method;
         this.slot=slot;
-        this.defaultMaskSlot=defaultMaskSlot;
+        // Compose appends one changed mask per ten arguments, then optional
+        // default masks. Restrict this to the static Expandable overloads.
+        int firstDefault=composer+1+(composer+9)/10;
+        defaultMaskSlot=Modifier.isStatic(method.getModifiers()) && slot>=0 && slot<31
+                && method.getParameterCount()==firstDefault+1
+                ? firstDefault : -1;
+    }
+
+    boolean defaultModifier(List<?> args) {
+        return method.getName().startsWith("Expandable") && args.size()==method.getParameterCount()
+                && SceneColors.isDefaulted(args,slot,defaultMaskSlot);
+    }
+
+    Object[] replaceModifier(List<?> args,Object wrapped) {
+        return SceneColors.replaceArg(args,slot,defaultMaskSlot,defaultModifier(args),wrapped);
     }
 
     static List<SceneColorRoute> find(Class<?> owner,String name,Class<?> parameter,Class<?> composer) {
@@ -36,10 +50,7 @@ final class SceneColorRoute {
                 }
                 if (slot<0) continue;
             }
-            int changedInts=Math.max(1,(end+9)/10);
-            int defaultMaskSlot=end+1+changedInts<types.length && types[end+1+changedInts]==int.class
-                    ? end+1+changedInts : -1;
-            result.add(new SceneColorRoute(method,slot,defaultMaskSlot));
+            result.add(new SceneColorRoute(method,slot,end));
         }
         return result;
     }

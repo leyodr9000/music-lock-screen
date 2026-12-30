@@ -18,7 +18,7 @@ def scan(d,base):
     for k in range(u(base+96)):
         p = u(base+100) + k*32
         name = typ(u(p))[1:-1].replace('/','.')
-        if name not in targets: continue
+        if name not in targets and not name.startswith(ui+'media.remedia.'): continue
         i = u(p+24)
         methods = ['parent '+typ(u(p+8))]
         if i:
@@ -115,7 +115,41 @@ stock={
     'kotlin.jvm.functions.Function1':['invoke(Ljava/lang/Object;)Ljava/lang/Object;'],
     'kotlin.Unit':['INSTANCE Lkotlin/Unit;']
 }
-targets=set(common)|set(view)|set(stock)
+targets=set(common)|set(view)|set(stock)|{'androidx.compose.runtime.snapshots.SnapshotStateList',
+                                        'kotlin.jvm.internal.CallableReference'}
+
+def field_type(found, owner, field):
+    for member in found.get(owner, ()):
+        if member.startswith(field+' L') and member.endswith(';'):
+            return member[len(field)+2:-1].replace('/','.')
+    return None
+
+def card_path(found):
+    """Follow the same named fields as SceneCardData. Do not certify unknown R8 shapes."""
+    vm=media+'viewmodel.MediaViewModel'
+    indexed=vm+'$toCardViewModel$1'
+    data=ui+'media.remedia.data.model.MediaDataModel'
+    token='token Landroid/media/session/MediaSession$Token;'
+    if field_type(found,indexed,'$sessionKey'):
+        interactor=field_type(found,vm,'interactor')
+        repo=field_type(found,interactor,'repository')
+        state=field_type(found,repo,'_currentMedia')
+        requirements=[
+            (indexed,'title Ljava/lang/String;'), (indexed,'$cardPackageName Ljava/lang/String;'),
+            (data,'packageName Ljava/lang/String;'), (data,token)]
+        missing=[name+'.'+member.split()[0] for name,member in requirements
+                 if member not in found.get(name,())]
+        if field_type(found,indexed,'$sessionKey')!=field_type(found,data,'instanceId'):
+            missing.append('$sessionKey / instanceId type')
+        if not any(m.startswith('toList()L') for m in found.get(state,())):
+            missing.append('interactor.repository._currentMedia.toList()')
+        return 'indexed',missing
+    direct=vm+'$cards$2$1$1'
+    session=field_type(found,direct,'$session')
+    source=field_type(found,session,'$dataModel')
+    if source and token in found.get(source,()) and 'title Ljava/lang/String;' in found.get(direct,()):
+        return 'direct',[]
+    return 'unverified',['session mapping requires a runtime sample']
 
 def check_view_resources(apk, aapt2):
     def dump(*args):
@@ -218,7 +252,7 @@ def check(apk,aapt2=None):
         expected.append((kmvm,'isMediaVisible or isMediaVisible$delegate'))
         if not any(m=='isMediaVisible()Z' or m.startswith('isMediaVisible$delegate ') for m in kmvm_members):
             missing.append((kmvm,'isMediaVisible or isMediaVisible$delegate'))
-        expected.append((kmvm,'mediaUiBehavior'))
+        expected.append((kmvm,'media behavior or verified lockscreen route'))
         behavior_type='Lcom/android/systemui/media/remedia/ui/compose/MediaUiBehavior;'
         behavior_member=any(
             m.endswith(' '+behavior_type) or m.startswith('getMediaUiBehavior()'+behavior_type)
@@ -229,8 +263,13 @@ def check(apk,aapt2=None):
             m.startswith('CardCarousel(') and behavior_type in m
             for m in found.get(media+'compose.MediaKt',set())
         )
-        if not behavior_member and not (behavior_class and behavior_carousel):
-            missing.append((kmvm,'mediaUiBehavior'))
+        if not behavior_member:
+            lock_route=any(m.startswith('Media(') and m.count(behavior_type)==1
+                           and m.count('/Media$Location;')==1 for m in found.get(media+'compose.MediaKt',()))
+            if not (behavior_class and behavior_carousel and lock_route):
+                missing.append((kmvm,'media behavior or verified lockscreen route'))
+            else:
+                print('Media behavior: location route (no owner field)')
         mvm=media+'viewmodel.MediaViewModel'
         mvm_members=found.get(mvm,set())
         expected.append((mvm,'getCards() or cards$delegate'))
@@ -245,10 +284,11 @@ def check(apk,aapt2=None):
             (compose+'layout.LayoutCoordinatesKt','boundsInWindow(Landroidx/compose/ui/layout/LayoutCoordinates;)Landroidx/compose/ui/geometry/Rect;'),
         ]):
             missing.append((compose+'layout.LayoutCoordinatesKt','boundsInWindow(coords[,clip])'))
-        card_present = media+'viewmodel.MediaCardViewModel' in found or media+'viewmodel.MediaViewModel$cards$2$1$1' in found
-        expected.append((media+'viewmodel.MediaCardViewModel','or MediaViewModel$cards$2$1$1'))
-        if not card_present:
-            print('Card model: runtime field fallback (R8 class merge)')
+        path, problems=card_path(found)
+        print('Card model:',path)
+        expected.append((mvm,'session mapping'))
+        if problems:
+            missing.append((mvm,', '.join(problems)))
         for getter in ('getFloatValue()F','setFloatValue(F)V'):
             expected.append(('androidx.compose.runtime.ParcelableSnapshotMutableFloatState',getter))
             if not has_any(found,[

@@ -31,14 +31,13 @@ val chineseResources = tasks.register<Sync>("generateChineseResources") {
     into(layout.buildDirectory.dir("generated/res/chinese"))
 }
 
-// This target never loads the vendor pickup plugin or its bundled brand assets.
 val pixelAssets = tasks.register<Sync>("preparePixelAssets") {
-    from("src/main/assets") { exclude("coloros/**") }
+    from("src/main/assets")
     from(rootProject.projectDir) { include("LICENSE", "NOTICE"); into("licenses") }
     into(layout.buildDirectory.dir("generated/pixelAssets"))
 }
 
-val pixelSourceUrl = providers.gradleProperty("pixelSourceUrl").orNull.orEmpty().trim()
+val pixelSourceUrl = providers.gradleProperty("pixelSourceUrl").orElse("https://github.com/leyodr9000/music-lock-screen").get().trim()
 require(pixelSourceUrl.isEmpty() || (pixelSourceUrl.startsWith("https://") &&
         !URI.create(pixelSourceUrl).host.isNullOrEmpty())) { "Use an HTTPS source URL" }
 
@@ -47,7 +46,6 @@ android {
     sourceSets.getByName("main").res.directories.add(layout.buildDirectory.dir("generated/res/chinese").get().asFile.absolutePath)
     namespace = "com.os4.musiccover"
     compileSdk = 37
-    // miuix 0.9.5's AAR metadata requires 37.2; the app's target stays 37.
     compileSdkMinor = 2
 
     defaultConfig {
@@ -61,10 +59,9 @@ android {
         minSdk = 35
         targetSdk = 37
         // CI stamps builds so every one is distinguishable in LSPosed and in the About page:
-        // release.yml derives -PmcVersionName / -PmcVersionCode from the tag, nightly.yml adds
-        // -PmcVersionSuffix. A plain local build keeps the values below.
-        versionCode = (findProperty("mcVersionCode") as String?)?.toInt() ?: 2
-        versionName = ((findProperty("mcVersionName") as String?) ?: "0.0.1") +
+        // Supply release values with -PmcVersionCode and -PmcVersionName.
+        versionCode = (findProperty("mcVersionCode") as String?)?.toInt() ?: 300001
+        versionName = ((findProperty("mcVersionName") as String?) ?: "0.3.0-dev.1") +
                 ((findProperty("mcVersionSuffix") as String?) ?: "")
         // The hot reload's fault injection (HotReload), for a release-signed test build on the
         // phone: -PmcHrFaults=true. Off in every build CI makes.
@@ -132,8 +129,6 @@ android {
     }
 
     compileOptions {
-        // miuix-nav (the in-window navigation host) is built for JVM 21, and its entry DSL is
-        // inline: a 17-target compile cannot inline that bytecode.
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
@@ -167,9 +162,6 @@ dependencies {
     // module is actually enabled in (重启全部作用域). Only the app uses it.
     implementation("io.github.libxposed:service:102.0.0")
 
-    // The lyric parser. Its classes end up in the same dex as Main.java's, so they are also
-    // loaded into SystemUI when the module is - see LyricProbe, which is why it has to stay
-    // dependency-light and Android-free.
     implementation(libs.lyrics.core)
     // The lyric bridge the LyricProvider plugins publish through. Optional at runtime: when
     // nothing on the device implements it, LyriconSource simply never connects.
@@ -178,57 +170,26 @@ dependencies {
     // Same posture: no server, no frames, SuperLyricSource quietly answers nothing.
     implementation(libs.superlyric.api)
 
-    // The release notes are Markdown and are rendered as such in the update dialog.
-    implementation(libs.commonmark)
-    implementation(libs.commonmark.ext.gfm.tables)
-    implementation(libs.commonmark.ext.gfm.strikethrough)
-    implementation(libs.commonmark.ext.autolink)
-    implementation(libs.commonmark.ext.task.list.items)
-    implementation(libs.androidx.webkit)
-
     implementation(platform(libs.androidx.compose.bom))
     implementation("androidx.compose.material3:material3")
     implementation(libs.androidx.activity.compose)
+    implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
-    implementation(libs.miuix.core)
-    implementation(libs.miuix.ui)
-    implementation(libs.miuix.material)
-    implementation(libs.miuix.blur)
-    implementation(libs.miuix.nav)
-    implementation(libs.miuix.glass)
-    implementation(libs.miuix.preference)
-    implementation(libs.miuix.icons.symbol)
-    implementation(libs.miuix.squircle)
     implementation(libs.material.color.utilities)
     implementation(libs.material.icons.extended)
 
-    // ColorOS's pickup plugin (assets/coloros/pcr_plugin.apk) is loaded at runtime into a class
-    // loader whose parent is this module's, and it resolves Gson and the Kotlin stdlib by name out
-    // of this dex - its OEM host supplies them, so the plugin bundles neither. Gson is therefore
-    // here for a caller nothing on our own classpath can see; see proguard-rules.pro, which has to
-    // keep it for the same reason.
-    implementation("com.google.code.gson:gson:2.11.0")
-    // One hidden framework method, ViewRootImpl.doTraversal (LyricWindow.drawFirst), which the
-    // hidden-API filter keeps out of reflection in SystemUI. Looked up through this rather than
-    // exempting the process, so nothing else in SystemUI sees a different policy. Apache-2.0.
-    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
-
     testImplementation("junit:junit:4.13.2")
-    // HandleStore is tested against the real hook-handle interface; compileOnly keeps it out of
-    // the APK, so the tests need their own copy.
     testImplementation("io.github.libxposed:api:102.0.0")
-    // The real org.json for the JVM tests: android.jar's is a stub (AmapTransitCardTest).
     testImplementation("org.json:json:20231013")
 }
 
 kotlin {
     compilerOptions {
-        // See compileOptions: miuix-nav's inline entry DSL is JVM 21 bytecode.
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
     }
 }

@@ -1,6 +1,5 @@
 package com.os4.musiccover;
 
-import com.os4.musiccover.hotreload.HotReload;
 import android.content.SharedPreferences;
 import android.util.Log;
 
@@ -204,15 +203,7 @@ public final class Xp {
         return handles;
     }
 
-    /**
-     * A hook carrying an identity, for hot reload. Every hook in the module goes through here.
-     *
-     * <p>The id is the handle's name across versions. When adoption already holds an old handle
-     * with this id and this exact executable, the hook replaces it in place; otherwise it is
-     * installed new with the id attached, so the next generation can find it. Replacement
-     * failing is not fatal: the old handle goes back to the pending list (it will be unhooked
-     * at the end of adoption) and the hook is installed alongside.
-     */
+    /** Register a stable hook ID with LSPosed and track its lifetime. */
     public static XposedInterface.HookHandle hook(String id, Executable target,
                                                   XposedInterface.Hooker hooker) {
         // The one behavioural edge of the ledger: once this generation is retired or inert,
@@ -220,20 +211,7 @@ public final class Xp {
         // boolean today; it is what closes the window between retirement and adoption.
         XposedInterface.Hooker guarded =
                 chain -> Gen.live() ? hooker.intercept(chain) : chain.proceed();
-        XposedInterface.HookHandle old = HotReload.takeOld(id, target);
-        if (old != null) {
-            try {
-                XposedInterface.HookHandle replaced = old.replaceHook(guarded);
-                HotReload.onReplaced(id, replaced);
-                Gen.onHook(replaced);
-                return replaced;
-            } catch (Throwable t) {
-                w("[MCHotReload] replaceHook failed for " + id + ": " + t);
-                HotReload.keepOld(old);
-            }
-        }
         XposedInterface.HookHandle h = api().hook(target).setId(id).intercept(guarded);
-        HotReload.onAdded(id, h);
         Gen.onHook(h);
         return h;
     }

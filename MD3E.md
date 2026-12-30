@@ -1,16 +1,20 @@
 # 音乐锁屏 · Music Lock Screen · Pixel Android 16、17 / PixelOS 17
 
-基于 zyl6932/HyperMusicCover 的 06f768d。应用直接配置真机锁屏。打开应用无需启动播放器。使用 JDK 21 和 Android SDK 37.2，运行 `gradlew.bat :app:assembleDebug -PmcVersionName=0.1.0-pixel`。默认打包 LSPosed 模块，静态作用域仅含 com.android.systemui。更换模块代码后，在首页右上角「⋮」中选择「重启作用域」，确认后通过 Root 仅重启 SystemUI。普通配置变更无需重启。右上角「使用说明」简述歌词提供器和锁屏操作。
+基于 zyl6932/HyperMusicCover 的 06f768d。应用直接配置真机锁屏。打开应用无需启动播放器。使用 JDK 21 和 Android SDK 37.2，运行 `gradlew.bat :app:assembleDebug`。默认打包 LSPosed 模块，静态作用域仅含 com.android.systemui。更换模块代码后，在首页右上角「⋮」中选择「重启作用域」，确认后通过 Root 仅重启 SystemUI。普通配置变更无需重启。右上角「使用说明」简述歌词提供器和锁屏操作。
 
 桌面和 LSPosed 使用应用名称「音乐锁屏」（Music Lock Screen）。自适应图标由花形、音符、播放键和星光组成。启动页和关于页共用图形路径，主题图标使用独立单色遮罩。
 
 应用界面位于 ui/expressive/MusicStudio.kt。本地沿用 studio_preview 文件名保留已设置的选项，通过 LSPosed 的 pixel_lock 配置组同步。应用配色只影响设置界面，锁屏时钟取色单独控制。
 
+## 2026-12-30 · 0.3.0 开发版
+
+本次更新在 [uwuAOSP 合并提交](https://github.com/leyodr9000/music-lock-screen/commit/c958a5c11da15438572cb8df23a174daed67d746) 和 RC.17 的基础上继续适配。仅由 PixelEntry 接入系统界面。移除旧版 HyperOS 壁纸、超级岛、取餐码、旧设置页和自更新器，保留共用的歌词解析、来源和署名。保留应用 ID 和偏好设置名称。诊断窗口退出前台后暂停刷新，记录和查询按需使用短时工作线程。
+
 ## 许可与发布准备
 
 2026-12-20 修改。基于 [zyl6932/HyperMusicCover](https://github.com/zyl6932/HyperMusicCover/tree/06f768d3239cc4e56ec45aef6c6fc041646eb207)，原作 Copyright © 2026 zyl6932。适配内容包含 PixelOS 17 的 SystemUI 接入、媒体卡和通知胶囊、时钟、歌词与设置界面。按 [GNU AGPL v3](LICENSE) 发布修改版，保留 [原始声明](NOTICE) 与第三方许可。NOTICE 中的项目地址只对应上游。
 
-构建时可用 `-PpixelSourceUrl=<对应版本的 HTTPS 源码地址>` 填入「关于」页。未配置时标注为本地修改版。公开分发前，在下载页面同时提供该版本的完整对应源码和构建脚本，保留版权、许可、修改说明和日期。不要提交私钥或签名凭据。当前调试包沿用上游包名，公开发布前应确定独立包名、签名和更新方案，避免与原版冲突。
+构建时可用 `-PpixelSourceUrl=<对应版本的 HTTPS 源码地址>` 填入「关于」页。未配置时标注为本地修改版。公开分发前，在下载页面同时提供该版本的完整对应源码和构建脚本，保留版权、许可、修改说明和日期。不要提交私钥或签名凭据。为兼容已有安装，继续沿用原包名。发布时使用既有音乐锁屏签名，勿将调试签名包用于覆盖更新。
 
 「关于」页复用上游致谢名单。构建时自动带入根目录的 LICENSE、NOTICE 和 assets/licenses 下的 GPL v3 与 Apache 2.0 文本。PixelOS 安装包排除未使用的 ColorOS 取餐码组件及其图片。发布前还需核对实际依赖的第三方许可、图标与素材授权。
 

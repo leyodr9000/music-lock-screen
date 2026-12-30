@@ -48,6 +48,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.res.stringResource as str
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +60,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.os4.musiccover.BuildConfig
+import com.os4.musiccover.PlayerExclusions
+import com.os4.musiccover.SystemColors
 import com.os4.musiccover.R
 import com.os4.musiccover.app.LocaleHelper
 import com.os4.musiccover.app.LsposedService
@@ -64,30 +69,44 @@ import com.os4.musiccover.app.ModuleBridge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import com.os4.musiccover.app.ColorSchemeMode
 import kotlin.math.*
 
 internal data class LockOptions(
     val enabled: Boolean = true, val cover: Boolean = true, val style: Int = 0, val coverChoice: Int = 0,
     val bias: Float = .34f, val coverHeight: Float = 1f, val clock: Boolean = true, val compact: Boolean = true, val lyrics: Boolean = true,
     val fullShade: Boolean = false, val fingerprint: Int = 0, val playerGap: Int = -1,
-    val pillGap: Int = -1, val scrollTitle: Boolean = true,
+    val pillGap: Int = -1, val pillFirst: Boolean = false, val scrollTitle: Boolean = true,
     val keep: Boolean = true, val translate: Boolean = true, val online: Boolean = false,
     val gap: Int = 22, val seconds: Int = 0, val sweep: Boolean = true, val duet: Boolean = true,
     val align: Int = 0, val size: Float = 25f, val neighborSize: Float = surroundingDefault(size),
+    val excludedPlayers: Set<String> = emptySet(),
+    val systemColors: Int = 0,
 ) {
-    fun resetDisplay() = LockOptions(enabled = enabled, online = online)
+    // Preserve lyric_clock (including its original polarity) for older modules.
+    val colorScope get() = systemColors or if (clock) 0 else SystemColors.CLOCK
+
+    fun withColorScope(mask: Int) = copy(
+        systemColors = SystemColors.valid(mask) and SystemColors.CLOCK.inv(),
+        clock = SystemColors.valid(mask) and SystemColors.CLOCK == 0
+    )
+
+    fun resetDisplay() = LockOptions(enabled = enabled, online = online, excludedPlayers = excludedPlayers)
 
     fun write(prefs: SharedPreferences, remote: Boolean) = prefs.edit()
         .putBoolean(if (remote) "enabled" else "lock_enabled", enabled)
         .putBoolean(if (remote) "online" else "lock_online", online)
+        .putString(PlayerExclusions.KEY, PlayerExclusions.encode(excludedPlayers))
         .putInt("cover_choice", coverChoice)
         .putFloat("cover_height", coverHeight)
         .putInt("player_gap_dp", playerGap)
         .putInt("pill_gap_dp", pillGap)
+        .putBoolean("pill_position_first", pillFirst)
         .putBoolean("scroll_title", scrollTitle)
         .putBoolean("notification_full_shade", fullShade)
         .putInt("fingerprint_style", fingerprint)
+        .putInt(SystemColors.KEY, systemColors)
+        .putBoolean(SystemColors.SPLIT, true)
         .putBoolean("cover", cover).putInt("style", style).putFloat("bias", bias)
         .putBoolean("lyrics", lyrics).putBoolean("translation", translate)
         .putBoolean("compact_player", compact).putBoolean("lyric_clock", clock).putBoolean("lyric_keep", keep)
@@ -104,10 +123,14 @@ internal data class LockOptions(
             val current = p.getFloat("size", 25f).coerceIn(18f, 36f)
             return LockOptions(
                 enabled = p.getBoolean("lock_enabled", true),
+                excludedPlayers = PlayerExclusions.decode(p.getString(PlayerExclusions.KEY, "")),
+                systemColors = SystemColors.fromSaved(p.getInt(SystemColors.KEY, 0),
+                    p.getBoolean(SystemColors.SPLIT, false)) and SystemColors.CLOCK.inv(),
                 coverChoice = p.getInt("cover_choice", 0),
                 coverHeight = p.getFloat("cover_height", 1f).takeIf { it.isFinite() }?.coerceIn(.5f, 1f) ?: 1f,
                 playerGap = p.getInt("player_gap_dp", -1).takeIf { it in 0..4096 } ?: -1,
                 pillGap = p.getInt("pill_gap_dp", -1).takeIf { it in 0..4096 } ?: -1,
+                pillFirst = p.getBoolean("pill_position_first", false),
                 scrollTitle = p.getBoolean("scroll_title", true),
                 fullShade = p.getBoolean("notification_full_shade", false),
                 fingerprint = p.getInt("fingerprint_style", 0).takeIf { it in 0..2 } ?: 0,
@@ -127,7 +150,7 @@ internal data class LockOptions(
 }
 
 private enum class Sheet { COVER, FINGERPRINT, NOTIFICATIONS, HOLD, THEME, LANGUAGE, HELP, RESET, NETWORK, RESTART, DIAGNOSTICS }
-private enum class StudioPage { HOME, STYLE, PROVIDERS, ABOUT, PLAYER, PILL }
+private enum class StudioPage { HOME, STYLE, PROVIDERS, ABOUT, PLAYER, PILL, EXCLUSIONS, COLORS }
 
 internal fun MotionScheme.pageMotion(forward: Boolean): ContentTransform {
     val sign = if (forward) 1 else -1
@@ -156,6 +179,23 @@ private fun studioColor(color: Color) =
 
 private enum class Sync { WAITING, SAVING, SAVED, FAILED }
 
+// The module can be unreachable after a SystemUI exit. Keep only UI actions,
+// never application lists or text typed by the user, on the settings side.
+private fun recentActions(context: Context): List<String> {
+    val now = System.currentTimeMillis()
+    return context.getSharedPreferences("studio_diagnostics", 0).getString("actions", "")
+        .orEmpty().lineSequence().filter { line ->
+            val time = line.substringBefore(' ').toLongOrNull() ?: return@filter false
+            now - time in 0L..86_400_000L
+        }.take(16).toList()
+}
+
+private fun recordStudioAction(context: Context, action: String) {
+    val rows = listOf("${System.currentTimeMillis()} $action") + recentActions(context).take(15)
+    context.getSharedPreferences("studio_diagnostics", 0).edit()
+        .putString("actions", rows.joinToString("\n")).apply()
+}
+
 @Composable
 internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) -> Unit, onReady: (Color) -> Unit) {
     val context = LocalContext.current
@@ -164,6 +204,12 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
     var options by remember { mutableStateOf(LockOptions.load(prefs)) }
     fun edit(next: LockOptions) {
         if (options == next) return
+        if (next.playerGap != options.playerGap || next.pillGap != options.pillGap ||
+            next.pillFirst != options.pillFirst || next.coverChoice != options.coverChoice ||
+            next.fingerprint != options.fingerprint || next.enabled != options.enabled) {
+            recordStudioAction(context, "edit enabled=${next.enabled} dp=${next.playerGap}/${next.pillGap}" +
+                " pillFirst=${next.pillFirst} cover=${next.cover}/${next.style} fp=${next.fingerprint}")
+        }
         options = next
         next.write(prefs, remote = false).apply()
     }
@@ -244,10 +290,19 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                 ProjectAbout(::home)
             } else if (destination == StudioPage.PROVIDERS) {
                 LyricProviders(::home)
+            } else if (destination == StudioPage.COLORS) {
+                SystemColorsPage(options.colorScope, { edit(options.withColorScope(it)) }, ::home,
+                    sync == Sync.FAILED, { retry++ }, conflict || unavailable)
+            } else if (destination == StudioPage.EXCLUSIONS) {
+                ExcludedAppsPage(options.excludedPlayers, { pkg, checked ->
+                    val current = options.excludedPlayers
+                    edit(options.copy(excludedPlayers = if (checked) current + pkg else current - pkg))
+                }, ::home, sync == Sync.FAILED, { retry++ })
             } else if (destination == StudioPage.PLAYER || destination == StudioPage.PILL) {
                 val pill = destination == StudioPage.PILL
                 PlayerPositionPage(options, pill, {
-                    edit(if (pill) options.copy(pillGap = it) else options.copy(playerGap = it))
+                    edit(if (pill) options.copy(pillGap = it, pillFirst = it >= 0)
+                         else options.copy(playerGap = it, pillFirst = false))
                 }, ::home, check, sync == Sync.FAILED, { retry++ })
             } else if (destination == StudioPage.STYLE) {
                 LyricStylePage(options, ::edit, sync, { retry++ }, ::home)
@@ -329,8 +384,16 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                                     value = str(if (s.cover) coverLabels[s.style] else R.string.music_off)) {
                                     sheet = Sheet.COVER
                                 }
-                                Setting(R.string.music_clock, Icons.Rounded.Schedule, s.clock) {
-                                    edit(s.copy(clock = it))
+                                LinkRow(R.string.excluded_apps, Icons.Rounded.Apps,
+                                    value = if (s.excludedPlayers.isEmpty()) str(R.string.excluded_none)
+                                        else str(R.string.excluded_count, s.excludedPlayers.size)) {
+                                    page = StudioPage.EXCLUSIONS
+                                }
+                                LinkRow(R.string.colors_title, Icons.Rounded.Palette,
+                                    detail = str(R.string.colors_brief),
+                                    value = if (s.colorScope == 0) str(R.string.music_off)
+                                        else str(R.string.colors_count, s.colorScope.countOneBits())) {
+                                    page = StudioPage.COLORS
                                 }
                                 Setting(R.string.music_scroll_title, Icons.AutoMirrored.Rounded.Subject, s.scrollTitle) {
                                     edit(s.copy(scrollTitle = it))
@@ -479,16 +542,19 @@ internal fun MusicStudio(mode: ColorSchemeMode, changeMode: (ColorSchemeMode) ->
                 title = { Text(str(R.string.music_restart_title)) },
                 text = { Text(str(R.string.music_restart_body)) },
                 confirmButton = {
+                    val restartError = str(R.string.music_restart_failed)
                     Button(enabled = !restarting, onClick = {
                         dismiss()
                         restarting = true
+                        recordStudioAction(context, "SystemUI restart requested in studio")
                         scope.launch {
                             val ok = try {
                                 withContext(Dispatchers.IO) { ModuleBridge.restartSystemUi() }
                             } finally {
                                 restarting = false
                             }
-                            if (!ok) snackbar.showSnackbar(context.getString(R.string.music_restart_failed))
+                            recordStudioAction(context, "SystemUI restart command success=$ok")
+                            if (!ok) snackbar.showSnackbar(restartError)
                         }
                     }) { Text(str(R.string.music_restart_action)) }
                 },
@@ -569,12 +635,12 @@ private val fingerprintLabels = listOf(R.string.music_fp_default, R.string.music
 private val coverLabels = listOf(R.string.music_full, R.string.music_square, R.string.music_wall)
 private val alignLabels = listOf(R.string.lyrics_align_left, R.string.lyrics_align_center, R.string.lyrics_align_right)
 
-@Composable private fun SettingsCluster(content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun SettingsCluster(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)),
         verticalArrangement = Arrangement.spacedBy(3.dp), content = content)
 }
 
-@Composable private fun Setting(id: Int, icon: ImageVector, checked: Boolean, detail: Int? = null,
+@Composable internal fun Setting(id: Int, icon: ImageVector, checked: Boolean, detail: Int? = null,
                                 update: (Boolean) -> Unit) {
     StudioRow(id, icon, detail?.let { str(it) }, checked, { update(!checked) }) {
         Switch(checked, null)
@@ -823,14 +889,44 @@ internal suspend fun requestSystemUi(context: Context, fingerprintOnly: Boolean 
         val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
         context.sendOrderedBroadcast(request, null, options, receiver, null, Activity.RESULT_CANCELED, null, null)
         kotlinx.coroutines.withTimeoutOrNull(2500) { result.await() }.orEmpty()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (_: RuntimeException) { "" }
 }
 
 @Composable
 private fun DiagnosticDialog(dismiss: () -> Unit) {
+    val dialogTitle = str(R.string.music_diagnostics)
     val context = LocalContext.current
     var report by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { report = requestSystemUi(context) }
+    val reportView = LocalView.current
+    val unavailable = str(R.string.music_diag_unavailable)
+    LaunchedEffect(context, reportView, unavailable) {
+        var lastReply = ""
+        val owner = reportView.findViewTreeLifecycleOwner() ?: return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                if (reportView.windowVisibility == android.view.View.VISIBLE) {
+                    val snapshot = requestSystemUi(context)
+                    if (snapshot.isNotBlank()) lastReply = snapshot
+                    val actions = recentActions(context)
+                    report = buildString {
+                        if (snapshot.isBlank()) {
+                            appendLine(unavailable)
+                            appendLine("Studio ${BuildConfig.VERSION_NAME} / API ${android.os.Build.VERSION.SDK_INT} / ${android.os.Build.MODEL}")
+                            if (lastReply.isNotBlank()) appendLine("Last successful reply")
+                        }
+                        append(lastReply)
+                        if (actions.isNotEmpty()) {
+                            append("\nStudio actions (timeMs, newest first)\n")
+                            append(actions.joinToString("\n"))
+                        }
+                    }
+                }
+                kotlinx.coroutines.delay(5000)
+            }
+        }
+    }
     val text = report
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
@@ -854,7 +950,7 @@ private fun DiagnosticDialog(dismiss: () -> Unit) {
     }
     AlertDialog(onDismissRequest = { if (!saving) dismiss() },
         icon = { Icon(Icons.Rounded.Troubleshoot, null) },
-        title = { Text(str(R.string.music_diagnostics)) },
+        title = { Text(dialogTitle) },
         text = {
             when {
                 text == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -883,7 +979,7 @@ private fun DiagnosticDialog(dismiss: () -> Unit) {
         },
         confirmButton = {
             if (!text.isNullOrBlank()) Button(enabled = !saving, onClick = {
-                val clip = ClipData.newPlainText(context.getString(R.string.music_diagnostics), text)
+                val clip = ClipData.newPlainText(dialogTitle, text)
                 context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
                 dismiss()
             }) { Text(str(R.string.music_diag_copy)) }

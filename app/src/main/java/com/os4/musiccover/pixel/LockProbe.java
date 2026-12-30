@@ -40,7 +40,8 @@ final class LockProbe {
             long now=SystemClock.elapsedRealtime();
             boolean scene=h.entry.scene!=null;
             int bg=opacity(h.backdrop),mini=opacity(h.mini);
-            boolean quiet=show && !defer && !pending && h.pull==0 && h.motion.exit==0 && !h.motion.sliding;
+            boolean quiet=show && !defer && !pending && h.pull==0 && h.motion.exit==0
+                    && !h.motion.sliding && !h.changingPlayer();
             boolean resting=quiet && compact && h.motion.open<=.01f && !h.miniReturn.fading();
             boolean parked=scene ? compact && h.entry.scene.applied()>=h.root.getHeight() : h.mini.parked();
             int alerts=0;
@@ -80,6 +81,12 @@ final class LockProbe {
             gate=h.lastDecision;
             priorAlerts=alerts;
             String mode=!show?"off":compact?"mini":h.dock.rowsOpen()?"rows":h.words()?"lyrics":stage?"cover":"stock";
+            boolean loss=gate.startsWith("native-card/") || gate.equals("session") || gate.equals("no-content");
+            if (alerts!=0) h.entry.journal.expand(now);
+            h.entry.journal.frame(now,stage || compact,loss,mode+" "+gate+" bg="+bg+" mini="+mini
+                    +" y="+(scene?h.sceneBounds.top+h.entry.scene.applied():
+                    h.mediaContainer==null?-1:h.mediaContainer.getTop())+" hold="+h.waitingForTrack
+                    +" alerts="+alerts+" deferred="+defer);
             String line=mode+" "+gate+(defer?" defer":"")+(pending?" pending":"")+(settled?" stable":"")
                     +" pull/open/exit="+Math.round(100*h.pull)+"/"+Math.round(100*h.motion.open)+"/"+Math.round(100*h.motion.exit)
                     +" bg="+bg+" mini="+mini+" park="+parked+" wash="+(h.credentialWash?"pin":h.wakeWash?"wake":h.shadeWash?"shade":"-")

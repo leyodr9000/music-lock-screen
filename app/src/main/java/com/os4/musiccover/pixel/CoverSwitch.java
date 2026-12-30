@@ -1,5 +1,7 @@
 package com.os4.musiccover.pixel;
 
+import com.os4.musiccover.SystemColors;
+
 import android.graphics.*;
 import android.view.*;
 import android.widget.*;
@@ -25,7 +27,7 @@ final class CoverSwitch extends View {
         paint.setTypeface(Typeface.create(Typeface.DEFAULT,600,false));
         setOnClickListener(v -> {
             try {
-                if (!host.visible || host.motion.sliding || !host.allowed() || host.pull>0) return;
+                if (!host.visible || host.changingPlayer() || host.motion.sliding || !host.allowed() || host.pull>0) return;
                 host.motion.expand(!expanded);
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 host.updateLyrics();
@@ -44,7 +46,7 @@ final class CoverSwitch extends View {
     }
     void bind(boolean display,boolean stage) {
         boolean scene=host.entry.scene!=null;
-        if (!display || !scene && host.nativeCard.getWidth()<258*dp) {
+        if (!display || host.motion.sliding && host.hasExclusions() || !scene && host.nativeCard.getWidth()<258*dp) {
             if(getVisibility()!=INVISIBLE) setVisibility(INVISIBLE);
             return;
         }
@@ -52,10 +54,12 @@ final class CoverSwitch extends View {
         float fraction=scene ? 0 : Math.abs(dx)/Math.max(1,host.nativeCard.getWidth());
         float opacity=(1-PixelMotion.range(fraction,.035f,.19f))*(1-PixelMotion.range(host.pull,0,.135f));
         if (host.compactEnabled) opacity*=PixelMotion.range(host.motion.open,.58f,1);
+        opacity*=host.transition.pill();
+        setClickable(!host.changingPlayer());
         if (opacity<=0) { setVisibility(INVISIBLE); return; }
         setAlpha(opacity);
-        if (lastBadge!=host.dock.palette.badge) {
-            lastBadge=host.dock.palette.badge;
+        if (lastBadge!=host.dock.palette.controls(SystemColors.SWITCH).badge) {
+            lastBadge=host.dock.palette.controls(SystemColors.SWITCH).badge;
             invalidate();
         }
         if (scene) {
@@ -67,6 +71,9 @@ final class CoverSwitch extends View {
             }
             setX(host.coverWindow.columnLeft+(host.coverWindow.columnWidth<host.root.getWidth()?44:60)*dp);
             setY(host.sceneBounds.top+host.entry.scene.applied()+6*dp);
+        } else if (host.tablet.split) {
+            setX(host.tablet.left+49*dp+dx);
+            setY(host.tablet.cardTop+6*dp);
         } else {
             host.mediaContainer.getLocationInWindow(xy);
             setX(xy[0]+49*dp+dx-host.mediaContainer.getTranslationX());
@@ -89,7 +96,7 @@ final class CoverSwitch extends View {
         boolean scene=host.entry.scene!=null;
         if (scene) c.scale(compact,compact,0,22);
         paint.setStyle(Paint.Style.FILL);
-        DockPalette palette=host.dock.palette;
+        DockColors palette=host.dock.palette.controls(SystemColors.SWITCH);
         int surface=palette.badge;
         paint.setColor(DockColors.blend(surface,0xff25304a,.16f*Math.max(0,press)));
         c.drawRoundRect(2,10,71,34,12-5*press,12-5*press,paint);

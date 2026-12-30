@@ -6,8 +6,6 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.os.Handler;
 import android.util.Log;
-import com.os4.musiccover.Main;
-import com.os4.musiccover.Settings;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -110,6 +108,10 @@ public final class PixelLyrics {
     }
     public String summary(boolean english) {
         if (!loading && lines.isEmpty() && !usingLive() && current!=null) {
+            if (NeriMetadata.PACKAGE.equals(current.getPackageName()) && !online
+                    && LyriconSource.serviceMissing())
+                return english ? "NeriPlayer has supplied neither a timeline nor a live line. Lyricon is disconnected. For local music, place a matching .lrc beside the track." :
+                        "音理音理未传入整首歌词或实时单句，词幕未连接。悬浮歌词句数只影响播放器。本地歌曲可在音频旁放置同名 .lrc。";
             if (LyriconSource.wrongPlayer(current.getPackageName()))
                 return english ? "Lyricon is bound to a different player. No usable lyrics yet." :
                         "词幕当前绑定的是其他播放器，锁屏尚未取得可用歌词。";
@@ -175,7 +177,8 @@ public final class PixelLyrics {
         };
         return "lyrics="+src+" lines="+lines.size()+" duet="+duet.enabled()+" rightRows="+duet.rightCount+" online="+online+" bridge="+LyriconSource.status(player,lookupTrack)
                 +" player="+LyricTrace.player(player)+" mediaId="+LyricTrace.idKind(lookupTrack==null ? null : lookupTrack.mediaId)
-                +" sessionPayload="+(payload!=null && !payload.isBlank())+" liveLine="+(live.index()>=0);
+                +" sessionPayload="+(payload!=null && !payload.isBlank())+" liveLine="+(live.index()>=0)
+                +" liveRows="+live.count();
     }
     private DuetTiming duet = DuetTiming.EMPTY;
     private List<LyricLine> lines = Collections.emptyList();
@@ -189,8 +192,8 @@ public final class PixelLyrics {
 
     public void attach(Context ctx) {
         attached = this;
-        Main.sAppCtx = ctx.getApplicationContext();
-        try { LyriconSource.attach(Main.sAppCtx); }
+        LyricSource.appContext = ctx.getApplicationContext();
+        try { LyriconSource.attach(LyricSource.appContext); }
         catch (Throwable t) { Log.w(TAG,"Lyricon unavailable",t); }
         try { SuperLyricSource.attach(); }
         catch (Throwable t) { Log.w(TAG,"SuperLyric unavailable",t); }
@@ -272,7 +275,7 @@ public final class PixelLyrics {
             }
             int previous=live.index();
             if (changed || c==null || liveLine!=null) main.removeCallbacks(expireLine);
-            if (changed) live.clear();
+            if (changed) live.bindPlayer(c==null ? null : c.getPackageName());
             if (liveLine!=null) {
                 live.update(liveLine,liveTranslation,position);
                 if (live.index()!=previous || changed) {
@@ -315,8 +318,8 @@ public final class PixelLyrics {
         runningVersion=version;
         lookupAt=trace.now();
         try {
-            Settings.LYRIC_ONLINE.set(online);
-            Settings.LYRIC_TRANS.set(translate);
+            LyricSource.onlineEnabled = online;
+            LyricSource.translationEnabled = translate;
             try { lookupTrack=TrackIdentity.of(current); }
             catch (Throwable ignored) { lookupTrack=null; }
             recordResult();

@@ -1,23 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!--
-        The About page opens QQ and Telegram on their own deep links, and both are probed with
-        resolveActivity first, which package visibility would otherwise answer with null. The
-        tg scheme entry covers every Telegram client; the three packages cover QQ, TIM and QQ
-        International, which is all openQqGroup ever aims at.
-    -->
-    <!--
-        The self-updater. INTERNET is install-time and never prompted. The APK is handed to an
-        installer app rather than installed here, but REQUEST_INSTALL_PACKAGES is still declared:
-        the system's own installer refuses a request from an app that does not declare it (AOSP
-        InstallStart, "needs to declare permission"), and without it there is no 安装未知应用
-        switch for this app for the user to turn on. It grants nothing until they do.
-    -->
     <permission android:name="${applicationId}.permission.READ_PIXEL_REPORT" android:protectionLevel="signature" />
     <uses-permission android:name="${applicationId}.permission.READ_PIXEL_REPORT" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
         <package android:name="io.github.proify.lyricon" />
@@ -42,32 +28,11 @@
         <package android:name="io.github.proify.lyricon.spotifyprovider" />
         <package android:name="io.github.proify.lyricon.symfoniumprovider" />
         <package android:name="io.github.proify.lyricon.xiaomimusicprovider" />
-        <!-- 指纹快捷功能's app picker: the launchable apps, with their names and icons. -->
+        <!-- Player exclusions: the launchable apps, with their names and icons. -->
         <package android:name="com.android.systemui" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-        <!-- Whether a lyric provider module is installed, for the notice on the lyrics page.
-             Declared because package visibility is filtered from Android 11 on: without this the
-             lookup throws NameNotFound even when the package is there. -->
-        <package android:name="com.lidesheng.lyricinfo" />
-        <package android:name="com.lidesheng.lyricinfo.lite" />
-        <package android:name="com.tencent.mobileqq" />
-        <package android:name="com.tencent.tim" />
-        <package android:name="com.tencent.mobileqqi" />
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="tg" />
-        </intent>
-        <!--
-            The APK intent, so the updater can tell a device with no installer at all apart from
-            one that took the file. No installer is named: which app handles this is the user's
-            choice, made in Settings.
-        -->
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:mimeType="application/vnd.android.package-archive" />
         </intent>
     </queries>
 
@@ -130,22 +95,5 @@
             </intent-filter>
         </receiver>
 
-        <!-- Every sub-page - About, Help, licences, credits, donation, theme, cover, lyrics
-             appearance, shade, mini player, transit and the fingerprint pickers - is a route in
-             MainActivity now (ui/nav/AppNavHost), so the app has no second window to declare. -->
-
-        <!--
-            Only ever serves the downloaded release to an installer app. Not exported, and the
-            single path it exposes is a cache directory this app clears on every attempt.
-        -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
     </application>
 </manifest>
