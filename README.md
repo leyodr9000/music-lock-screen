@@ -6,7 +6,7 @@
 - **开发版**　已在 LineageOS 24.0（Android 17）真机测试。原生 Pixel 的 Android 18 Beta 仍在实验适配中。
 - **使用条件**　需要 Root 和支持 API 102 的 LSPosed。查看[各系统的功能与限制](#设备支持)。
 
-[下载 0.2.0 正式版](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.0) · [安装与更新](#安装与更新) · [歌词与提供器](#歌词与提供器) · [问题反馈](#反馈)
+[下载 0.2.0 正式版](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.0) · [安装与更新](#安装与更新) · [歌词与提供器](#歌词与提供器) · [问题反馈](#反馈) · [贡献者](#贡献者)
 
 **0.2.1 RC.11 测试版** · [国内下载（蓝奏云）](https://wwbsd.lanzouu.com/i7Wsf4ku0k6b) · 提取码 `erqx` · [GitHub 下载](https://github.com/leyodr9000/music-lock-screen/releases/tag/v0.2.1-rc.11)
 
@@ -136,6 +136,30 @@ RC.37 起，原生 Pixel 的过渡记录包含 `scene`。如果人脸识别通�
 ```
 
 Windows 使用 `gradlew.bat`。APK 位于 `app/build/outputs/apk/debug/`。更多适配与发布说明见 [MD3E.md](MD3E.md)。
+
+## 贡献者
+
+| 贡献者 | 主要贡献 |
+| --- | --- |
+| <a href="https://github.com/leyodr9000"><img src="https://avatars.githubusercontent.com/u/231487410?v=4&amp;s=64" width="32" height="32" alt="@leyodr9000" title="leyodr9000"></a> [leyodr9000](https://github.com/leyodr9000) | 音乐锁屏维护、Pixel 和类原生系统适配 |
+| <a href="https://github.com/bqj6666"><img src="https://avatars.githubusercontent.com/u/104493813?v=4&amp;s=64" width="32" height="32" alt="@bqj6666" title="bqj6666"></a> [bqj6666](https://github.com/bqj6666) | [uwuAOSP 锁屏适配与 SystemUI 检查工具改进](https://github.com/leyodr9000/music-lock-screen/pull/1) |
+| <a href="https://github.com/zyl6932"><img src="https://avatars.githubusercontent.com/u/161262739?v=4&amp;s=64" width="32" height="32" alt="@zyl6932" title="zyl6932"></a> [zyl6932](https://github.com/zyl6932) | 上游项目 [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 作者 |
+
+感谢参与上游和本项目开发的其他贡献者。
+
+<a href="https://github.com/TakeKazeX"><img src="https://avatars.githubusercontent.com/u/22057194?v=4&amp;s=64" width="32" height="32" alt="@TakeKazeX" title="TakeKazeX"></a>
+<a href="https://github.com/AritxOnly"><img src="https://avatars.githubusercontent.com/u/139556367?v=4&amp;s=64" width="32" height="32" alt="@AritxOnly" title="AritxOnly"></a>
+<a href="https://github.com/claude"><img src="https://avatars.githubusercontent.com/u/81847?v=4&amp;s=64" width="32" height="32" alt="@claude" title="claude"></a>
+<a href="https://github.com/Leaf-tk"><img src="https://avatars.githubusercontent.com/u/180035439?v=4&amp;s=64" width="32" height="32" alt="@Leaf-tk" title="Leaf-tk"></a>
+<a href="https://github.com/hosizoraru"><img src="https://avatars.githubusercontent.com/u/63982994?v=4&amp;s=64" width="32" height="32" alt="@hosizoraru" title="hosizoraru"></a>
+<a href="https://github.com/TIMENEXSakura"><img src="https://avatars.githubusercontent.com/u/187074788?v=4&amp;s=64" width="32" height="32" alt="@TIMENEXSakura" title="TIMENEXSakura"></a>
+<a href="https://github.com/DaguDuiyuan"><img src="https://avatars.githubusercontent.com/u/19969616?v=4&amp;s=64" width="32" height="32" alt="@DaguDuiyuan" title="DaguDuiyuan"></a>
+<a href="https://github.com/KotoriInSky"><img src="https://avatars.githubusercontent.com/u/59511589?v=4&amp;s=64" width="32" height="32" alt="@KotoriInSky" title="KotoriInSky"></a>
+<a href="https://github.com/Amadeusssssss"><img src="https://avatars.githubusercontent.com/u/45653884?v=4&amp;s=64" width="32" height="32" alt="@Amadeusssssss" title="Amadeusssssss"></a>
+<a href="https://github.com/Higanoneko"><img src="https://avatars.githubusercontent.com/u/50688679?v=4&amp;s=64" width="32" height="32" alt="@Higanoneko" title="Higanoneko"></a>
+<a href="https://github.com/OyUvaa"><img src="https://avatars.githubusercontent.com/u/334864729?v=4&amp;s=64" width="32" height="32" alt="@OyUvaa" title="OyUvaa"></a>
+
+[查看 GitHub 贡献统计](https://github.com/leyodr9000/music-lock-screen/graphs/contributors) · [查看完整提交历史](https://github.com/leyodr9000/music-lock-screen/commits/main/)
 
 ## 许可与致谢
 
