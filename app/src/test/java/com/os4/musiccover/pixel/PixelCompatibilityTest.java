@@ -38,11 +38,13 @@ public class PixelCompatibilityTest {
         assertEquals(english,trace.snapshot(true));
     }
 
-    @Test public void android16UsesViewAnd17KeepsAutomaticSelection() {
+    @Test public void android16UsesView17AutoAnd18RequiresScene() {
         assertSame(PixelPlatform.VIEW_ONLY,PixelPlatform.forSdk(36));
         assertSame(PixelPlatform.AUTO,PixelPlatform.forSdk(37));
         assertSame(PixelPlatform.UNSUPPORTED,PixelPlatform.forSdk(35));
-        assertSame(PixelPlatform.UNSUPPORTED,PixelPlatform.forSdk(38));
+        assertSame(PixelPlatform.SCENE_ONLY,PixelPlatform.forSdk(38));
+        assertSame(PixelPlatform.UNSUPPORTED,PixelPlatform.forSdk(39));
+        assertThrows(ClassNotFoundException.class,() -> PixelPlatform.forSdk(38).viewRoot(viewLoader(ShadeRoot.class,true)));
     }
 
     private static final class ShadeRoot {

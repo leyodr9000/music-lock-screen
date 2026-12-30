@@ -376,6 +376,9 @@ public class UwuAospCompatibilityTest {
         assertFalse(PixelPlatform.shouldTryScene(PixelPlatform.AUTO, Boolean.FALSE));
         assertFalse(PixelPlatform.shouldTryScene(PixelPlatform.VIEW_ONLY, Boolean.TRUE));
         assertFalse(PixelPlatform.shouldTryScene(PixelPlatform.UNSUPPORTED, Boolean.TRUE));
+        assertTrue(PixelPlatform.shouldTryScene(PixelPlatform.forSdk(38), null));
+        assertTrue(PixelPlatform.shouldTryScene(PixelPlatform.forSdk(38), Boolean.TRUE));
+        assertFalse(PixelPlatform.shouldTryScene(PixelPlatform.forSdk(38), Boolean.FALSE));
     }
 
     // --- BouncerState.resolveOptional ---

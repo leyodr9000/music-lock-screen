@@ -3,6 +3,7 @@ package com.os4.musiccover.ui.expressive
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -10,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal const val PROVIDER_REPOSITORY = "https://github.com/tomakino/LyricProvider"
+private const val NERI_PACKAGE = "moe.ouom.neriplayer"
 
 private data class Provider(
     val pkg: String, val label: String, val version: String, val author: String,
@@ -92,7 +95,7 @@ internal fun LyricProviders(back: () -> Unit) {
                 contentPadding = PaddingValues(horizontal = 14.dp)) {
                 Text("GitHub")
                 Spacer(Modifier.width(5.dp))
-                Icon(Icons.Rounded.OpenInNew, null, Modifier.size(16.dp))
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(16.dp))
             }
         }
     }) { insets ->
@@ -174,6 +177,42 @@ private fun ProviderCard(provider: Provider) {
                     }
                 }
             }
+            if (provider.pkg == NERI_PACKAGE) NeriLyricsTip()
         }
     }
+}
+
+@Composable
+private fun NeriLyricsTip() {
+    val context = LocalContext.current
+    val c = MaterialTheme.colorScheme
+    Surface(shape = RoundedCornerShape(18.dp), color = c.surface) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.Lightbulb, null, Modifier.size(20.dp), tint = c.primary)
+                Text(str(R.string.provider_neri_title), color = c.primary,
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
+            Text(str(R.string.provider_neri_steps), style = MaterialTheme.typography.bodyMedium,
+                color = c.onSurfaceVariant)
+            Button(onClick = { openNeriPlayer(context) }, contentPadding = PaddingValues(horizontal = 18.dp)) {
+                Text(str(R.string.provider_neri_open))
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+private fun openNeriPlayer(context: Context) {
+    try {
+        val intent = context.packageManager.getLaunchIntentForPackage(NERI_PACKAGE)
+        if (intent != null) {
+            context.startActivity(intent)
+            return
+        }
+    } catch (_: Exception) {
+        // The player may have been disabled or removed since the last scan.
+    }
+    Toast.makeText(context, R.string.provider_neri_unavailable, Toast.LENGTH_SHORT).show()
 }

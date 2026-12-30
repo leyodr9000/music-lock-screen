@@ -4,6 +4,38 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LiveLyricsTest {
+    @Test public void neriFillsTheVisibleWindowWithoutInventingFutureRows() {
+        LiveLyrics live=new LiveLyrics();
+        live.bindPlayer("moe.ouom.neriplayer");
+        for(int i=0;i<32;i++) {
+            live.update("row"+i,"",i*2000L);
+            live.update("row"+i,"sub"+i,i*2000L+50);
+            assertEquals(i,live.index());
+            assertEquals(Math.min(i+1,11),live.count());
+            for(int j=Math.max(0,i-10);j<=i;j++) {
+                assertEquals("row"+j,live.text(j));
+                assertEquals("sub"+j,live.translation(j));
+            }
+            assertEquals("",live.text(i+1));
+            assertEquals("",live.translation(i-11));
+        }
+        assertEquals("",live.text(20));
+        live.update("after",0);
+        assertEquals(1,live.count());
+        assertFalse(live.translated());
+        for(int i=1;i<=5;i++) live.update("new"+i,i*1000);
+        assertEquals(6,live.count());
+        live.bindPlayer("moe.ouom.neriplayer");
+        assertEquals(0,live.count());
+        assertEquals("",live.text(0));
+        live.update("isolated","translated",1000);
+        live.bindPlayer("another.player");
+        for(int i=0;i<6;i++) live.update("other"+i,i*1000);
+        assertEquals(3,live.count());
+        assertFalse(live.translated());
+        assertEquals("",live.text(2));
+    }
+
     @Test public void sameLineDoesNotRestartAndHistoryIsBounded() {
         LiveLyrics live=new LiveLyrics();
         live.update("第一句歌词",100);

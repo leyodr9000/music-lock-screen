@@ -24,12 +24,44 @@ public class SceneHandoffTest {
         assertFalse(m.frame(true,false,"no-layout",50401));
     }
 
+    @Test public void compactStackKeepsOffsetFromSleepThroughTheFirstViewFrames() {
+        SceneFade.MiniWake m=new SceneFade.MiniWake();
+        assertFalse(m.frame(true,false,"display-off",0));
+        assertFalse(m.holdStack());
+        for (String gate:new String[]{"display-off","dozing","dreaming"}) {
+            assertFalse(m.frame(true,true,"session",1));
+            assertFalse(m.holdStack());
+            assertFalse(m.frame(true,false,gate,10));
+            assertTrue(m.holdStack());
+            assertFalse(m.frame(true,false,gate,60000));
+            assertTrue(m.holdStack());
+            assertTrue(m.frame(true,false,"native-card",60020));
+            assertTrue(m.holdStack());
+            assertFalse(m.frame(true,true,"session",60040));
+            assertFalse(m.holdStack());
+        }
+    }
+
+    @Test public void missingPlayerAndLostEligibilityReleaseTheStack() {
+        for (boolean active:new boolean[]{true,false}) {
+            SceneFade.MiniWake m=new SceneFade.MiniWake();
+            m.frame(true,true,"session",1);
+            m.frame(true,false,"display-off",2);
+            assertTrue(m.holdStack());
+            assertEquals(active,m.frame(active,false,"native-card",10));
+            assertEquals(active,m.holdStack());
+            assertFalse(m.frame(true,false,"native-card",310));
+            assertFalse(m.holdStack());
+        }
+    }
+
     @Test public void cancelledCompactWakeNeverOutlivesTheLock() {
         for (String reason:new String[]{"going-away","occluded","bar-state-0","bouncer","disabled"}) {
             SceneFade.MiniWake m=new SceneFade.MiniWake();
             m.frame(true,true,"session",1);
             m.frame(true,false,"dozing",2);
             assertFalse(m.frame(true,false,reason,3));
+            assertFalse(m.holdStack());
             assertFalse(m.frame(true,false,"no-carousel",4));
         }
     }

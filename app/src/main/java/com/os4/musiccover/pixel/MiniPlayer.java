@@ -1,5 +1,7 @@
 package com.os4.musiccover.pixel;
 
+import com.os4.musiccover.SystemColors;
+
 import android.graphics.*;
 import android.media.session.PlaybackState;
 import android.text.TextPaint;
@@ -60,6 +62,7 @@ final class MiniPlayer extends View {
                 +" drag="+dragging+" touch="+ownsTouch+" blend="+blending;
     }
     boolean parked() { return row!=null && row==host.mediaContainer && row.getLeft()==shifted; }
+    int parkOffset() { return parked() ? shifted-original : 0; }
     void restore() {
         if (row!=null && row.getLeft()==shifted) row.offsetLeftAndRight(original-shifted);
         row=null;
@@ -75,7 +78,8 @@ final class MiniPlayer extends View {
             fadingCard=card;
             if (card!=null) originalAlpha=card.getTransitionAlpha();
         }
-        if (card!=null) card.setTransitionAlpha(originalAlpha*ShadeMotion.playerAlpha(host.motion.open));
+        if (card!=null) card.setTransitionAlpha(originalAlpha*
+                (1-host.transition.amount*(1-ShadeMotion.playerAlpha(host.motion.open))));
     }
     private void pending(boolean pending) {
         if (waiting!=pending) {
@@ -101,7 +105,7 @@ final class MiniPlayer extends View {
     }
 
     void bind(boolean park) {
-        pending(!host.visible);
+        pending(!host.visible || host.changingPlayer());
         // Leave the native player on screen until the last frame of collapse.
         if (waiting || !park || host.entry.scene!=null) restore();
         else if (!parked()) {
@@ -111,13 +115,14 @@ final class MiniPlayer extends View {
             shifted=host.root.getWidth()*2;
             row.offsetLeftAndRight(shifted-original);
         }
-        setX((host.root.getWidth()-getWidth())*.5f);
+        setX(host.tablet.split ? host.tablet.center(host.root.getWidth())-getWidth()*.5f
+                : (host.root.getWidth()-getWidth())*.5f);
         setY(host.dock.miniY(getHeight()));
         boolean has=waiting ? available : host.dock.hasRows();
         if (!has && notifications) select(false);
         boolean active=host.playback!=null && host.playback.getState()==PlaybackState.STATE_PLAYING;
         if (getVisibility()!=VISIBLE || available!=has || art!=host.image || playing!=active
-                || !host.song.equals(song) || !host.artist.equals(artist) || badge!=host.dock.palette.badge) {
+                || !host.song.equals(song) || !host.artist.equals(artist) || badge!=host.dock.palette.controls(SystemColors.PILL).badge) {
             boolean shown=getVisibility()==VISIBLE && !blending && park;
             if (!shown || !host.song.equals(song) || !host.artist.equals(artist)) titleScroll.reset();
             if (shown && (!host.song.equals(song) || !host.artist.equals(artist) || host.tileChanged(art))) {
@@ -128,7 +133,7 @@ final class MiniPlayer extends View {
             if (!shown) { playback.cancel();icon=active?1:0; }
             else if (playing!=active) playback.to(icon,active?1:0,MotionSpring.DEFAULT);
             available=has; art=host.image; playing=active; song=host.song; artist=host.artist;
-            badge=host.dock.palette.badge;
+            badge=host.dock.palette.controls(SystemColors.PILL).badge;
             describe();
             invalidate();
         }
@@ -139,7 +144,7 @@ final class MiniPlayer extends View {
                 pressure.cancel();press=0;
                 arrival=park?1:0;
             }
-            float t=park ? 1 : ShadeMotion.capsuleAlpha(host.motion.open);
+            float t=park ? 1 : ShadeMotion.capsuleAlpha(host.motion.open)*host.transition.amount;
             setAlpha(t);
             if (!park && host.wallpaper && t>0 && !entrance.running() && arrival==0)
                 entrance.move(0,1,MotionSpring.POP,false,0,0);
@@ -227,7 +232,7 @@ final class MiniPlayer extends View {
         int action=event.getActionMasked();
         if (action==MotionEvent.ACTION_DOWN) {
             ownsTouch=isShown() && getAlpha()>.8f && (available || host.entry.scene!=null) && usable()
-                    && host.dock.acceptsPillDown(event.getY())
+                    && host.dock.acceptsPillDown(event,event.getY())
                     && DockGeometry.pillHit(event.getX()-getX(),event.getY()-getY(),getWidth(),getHeight(),dp);
         }
         if (!ownsTouch) return false;
@@ -249,7 +254,7 @@ final class MiniPlayer extends View {
         if (velocity!=null) velocity.addMovement(event);
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                if (!usable() || !host.dock.acceptsPillDown(getY()+event.getY())
+                if (!usable() || !host.dock.acceptsPillDown(event,getY()+event.getY())
                         || !DockGeometry.pillHit(event.getX(),event.getY(),getWidth(),getHeight(),dp)) return false;
                 downX=event.getX();downY=event.getY();dragging=cancelled=false;
                 releaseTracker();
@@ -316,7 +321,7 @@ final class MiniPlayer extends View {
         c.drawText(label,x,y-(paint.ascent()+paint.descent())*.5f,paint);
     }
 
-    private void drawNotificationPage(Canvas c,float w,DockPalette colors) {
+    private void drawNotificationPage(Canvas c,float w,DockColors colors) {
         float t=ShadeMotion.curve(host.dock.miniRowsProgress(),.04f,.96f);
         float lift=(float)Math.sin(t*Math.PI);
         c.save();
@@ -369,7 +374,7 @@ final class MiniPlayer extends View {
         text(c,value,57,y,14,width,color,true);
     }
 
-    private void drawTrack(Canvas c,DockPalette colors,float w,Bitmap bitmap,String title,
+    private void drawTrack(Canvas c,DockColors colors,float w,Bitmap bitmap,String title,
                            String subtitle,float opacity,float dy) {
         int alpha=Math.round(255*opacity);
         if (alpha==0) return;
@@ -393,7 +398,7 @@ final class MiniPlayer extends View {
 
     @Override protected void onDraw(Canvas c) {
         draws++;
-        DockPalette colors=host.dock.palette;
+        DockColors colors=host.dock.palette.controls(SystemColors.PILL);
         float w=getWidth()/dp;
         c.scale(dp,dp);
         float t=Math.min(1,Math.max(0,page));

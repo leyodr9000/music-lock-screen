@@ -21,6 +21,31 @@ public class DockColorsTest {
         assertEquals(c.surface,DockColors.blend(c.surface,c.badge,0));
         assertEquals(c.badge,DockColors.blend(c.surface,c.badge,1));
     }
+    @Test public void collapsingRestoresClockWithoutChangingMediaAccent() {
+        int tone=DockColors.albumTone(new int[]{0xffca2916,0xffc72f1c,0xffc72913});
+        int system=DockColors.DEFAULT_CLOCK;
+        DockColors open=DockColors.controls(tone,DockColors.albumClock(tone,system));
+        DockColors mini=DockColors.controls(tone,system);
+        assertNotEquals(system,mini.badge);
+        assertEquals(open.badge,mini.badge);
+        assertEquals(open.glyph,mini.glyph);
+        assertEquals(open.surface,mini.surface);
+        assertEquals(system,DockColors.controls(DockColors.NEUTRAL,system).badge);
+    }
+    @Test public void sharedAccentFollowsArtworkAcrossWarmGrayAndCoolTracks() {
+        int monet=0xffa9eef8;
+        for (int pixel:new int[]{0xffed8833,0xffeeeeee,0xff2255cc,0xff131313,0xffed8833}) {
+            int tone=DockColors.albumTone(new int[]{pixel});
+            int fallback=DockColors.fallback(true,monet);
+            DockColors palette=DockColors.controls(tone,fallback);
+            assertEquals(DockColors.albumClock(tone,fallback),palette.badge);
+            assertNotEquals(monet,palette.badge);
+            if (tone==DockColors.NEUTRAL) assertEquals(0xffe6e6e6,palette.badge);
+            assertTrue(contrast(palette.badge,palette.surface)>4.5);
+            assertTrue(contrast(palette.badge,palette.glyph)>4.5);
+        }
+        assertEquals(monet,DockColors.fallback(false,monet));
+    }
     @Test public void lowLightAndLegibilityAcrossColorRange() {
         for(int r=0;r<256;r+=51) for(int g=0;g<256;g+=51) for(int b=0;b<256;b+=51) {
             int tone=DockColors.albumTone(new int[]{0xff000000|r<<16|g<<8|b});

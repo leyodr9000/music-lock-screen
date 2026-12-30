@@ -60,6 +60,28 @@ public class PixelDisplayTest {
         assertTrue(c.hit(width*.5f));
     }
 
+    @Test public void manualTravelIsContinuousAcrossSensorPositions() {
+        float dp=Math.min(density,height/850f);
+        int base=Math.round(height*.26f), card=Math.round(176*dp);
+        int limit=height-Math.round(104*dp);
+        for (float ratio:new float[]{.68f,.74f,.83f}) {
+            int fp=Math.round(height*ratio);
+            com.os4.musiccover.PlayerPlacement p=new com.os4.musiccover.PlayerPlacement();
+            p.measure(width,height,dp,base,card,base,fp,fp+Math.round(76*dp),limit,-1,base,true);
+            com.os4.musiccover.PlayerPlacement preview=com.os4.musiccover.PlayerPlacement.decode(p.encode());
+            assertNotNull(preview);
+            int last=p.top(0);
+            assertEquals(limit-card,last);
+            for (int margin=1;margin<=Math.ceil(height/dp);margin++) {
+                int y=p.top(margin);
+                assertTrue(y<=last && last-y<=Math.ceil(dp)+1);
+                assertEquals(y,preview.top(margin));
+                last=y;
+            }
+            assertEquals(p.first,last);
+        }
+    }
+
     @Test public void viewAndSceneRespectSensorAndSystemInsets() {
         for (float scale:new float[]{.75f,1f}) {
             int h=Math.round(height*scale);

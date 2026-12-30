@@ -12,10 +12,11 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.List;
 
-/** Android 17 SceneContainer. All Compose types here belong to SystemUI's loader. */
+/** SceneContainer. All Compose types here belong to SystemUI's loader. */
 final class SceneMedia {
     private static final String UI="com.android.systemui.media.remedia.ui.";
     private static final String LAYOUT="androidx.compose.ui.layout.";
+    private static final long RETRY_NS=1_000_000_000L;
     final Class<?> keyguardViewModel;
     final Method visibility;
     final List<SceneRoute.Carousel> carousels;
@@ -30,6 +31,9 @@ final class SceneMedia {
     private final Field behavior, left, top, right, bottom;
     private final ArrayList<WeakReference<Object>> keyguardOwners=new ArrayList<>(4);
     private final CardAccess cardAccess;
+    private final Field visibleFunction,receiver;
+    private final SceneCardData indexedCard;
+    private final Class<?> indexedType;
     private final Class<?> function;
     private final Object unit;
     private final ArrayList<Slot> slots=new ArrayList<>(4);
@@ -72,6 +76,8 @@ final class SceneMedia {
         private final Class<?> stateInterface;
         private final Object kPropertyProxy;
         private volatile DelegateReader cachedReader;
+        private Class<?> unresolvedType;
+        private long retryAt;
         final String source;
 
         private StateProperty(Method getter, Field delegateField, Field plainField,
@@ -178,6 +184,8 @@ final class SceneMedia {
 
         private Object readDelegate(Object state, Object instance) throws ReflectiveOperationException {
             Class<?> cls=state.getClass();
+            if (cls==unresolvedType && System.nanoTime()-retryAt<0) return null;
+            unresolvedType=null;
             DelegateReader reader=cachedReader;
             if (reader!=null && reader.type==cls) {
                 if (reader.arity==0) return reader.method.invoke(state);
@@ -226,6 +234,8 @@ final class SceneMedia {
                     return innerReader.innerGetter.invoke(inner);
                 }
             }
+            unresolvedType=cls;
+            retryAt=System.nanoTime()+RETRY_NS;
             return null;
         }
 
@@ -244,6 +254,17 @@ final class SceneMedia {
     /** Resolves fields/getters lazily so R8 vertical class merging cannot abort Scene init. */
     static final class CardAccess {
         private final Class<?> sessionModel, dataModel, loadedIcon;
+        // Resolve structural information once. Fields typed as Object can be
+        // empty on first composition, so retry value-based probes after a delay.
+        private final java.util.Map<Class<?>,Long> missingData=new java.util.HashMap<>();
+        private final java.util.Map<Class<?>,Boolean> directData=new java.util.HashMap<>();
+        private final java.util.Map<Class<?>,java.lang.reflect.AccessibleObject> iconReaders=new java.util.HashMap<>();
+
+        private boolean isDirectData(Class<?> cls) {
+            Boolean known=directData.get(cls);
+            if (known==null) directData.put(cls,known=looksLikeDataModel(cls));
+            return known;
+        }
         private final Method cardTitleGetter, cardBackgroundGetter, sessionPackageGetter;
         private final java.util.WeakHashMap<Class<?>, PageFields> pageCache=new java.util.WeakHashMap<>();
         private final java.util.WeakHashMap<Class<?>, Field> dataFieldCache=new java.util.WeakHashMap<>();
@@ -252,7 +273,7 @@ final class SceneMedia {
         private static final class PageFields {
             final Field titleField, markedField, sessionField;
             final Method titleGetter, backgroundGetter;
-            final boolean sessionResolved;
+            final long retryAt;
             PageFields(Field titleField, Method titleGetter, Method backgroundGetter,
                        Field markedField, Field sessionField, boolean sessionResolved) {
                 this.titleField=titleField;
@@ -260,7 +281,7 @@ final class SceneMedia {
                 this.backgroundGetter=backgroundGetter;
                 this.markedField=markedField;
                 this.sessionField=sessionField;
-                this.sessionResolved=sessionResolved;
+                this.retryAt=sessionResolved ? 0 : System.nanoTime()+RETRY_NS;
             }
         }
 
@@ -434,7 +455,7 @@ final class SceneMedia {
         private synchronized PageFields pageFields(Object page) {
             Class<?> cls=page.getClass();
             PageFields cached=pageCache.get(cls);
-            if (cached!=null && cached.sessionResolved) return cached;
+            if (cached!=null && (cached.retryAt==0 || System.nanoTime()-cached.retryAt<0)) return cached;
             Field titleField=cached!=null ? cached.titleField : PixelReflect.optionalField(cls,"title");
             if (titleField!=null && !String.class.isAssignableFrom(titleField.getType())) titleField=null;
             Method titleGetter=cached!=null ? cached.titleGetter : PixelReflect.optionalMethod(cls,"getTitle");
@@ -449,7 +470,7 @@ final class SceneMedia {
                 if (sessionField==null) sessionField=findUniqueFieldByValue(page,sessionModel);
             }
             if (sessionField==null) sessionField=findSessionFieldHeuristically(page);
-            boolean resolved=sessionField!=null;
+            boolean resolved=sessionField!=null || isDirectData(cls);
             PageFields result=new PageFields(titleField,titleGetter,backgroundGetter,markedField,sessionField,resolved);
             pageCache.put(cls,result);
             return result;
@@ -459,13 +480,18 @@ final class SceneMedia {
             Class<?> cls=session.getClass();
             Field cached=dataFieldCache.get(cls);
             if (cached!=null) return cached;
+            Long retryAt=missingData.get(cls);
+            if (retryAt!=null && System.nanoTime()-retryAt<0) return null;
             Field f=PixelReflect.optionalField(cls,"$dataModel");
             if (f==null && dataModel!=null) {
                 f=findUniqueFieldByType(cls,dataModel);
                 if (f==null) f=findUniqueFieldByValue(session,dataModel);
             }
             if (f==null) f=findDataFieldHeuristically(session);
-            if (f!=null) dataFieldCache.put(cls,f);
+            if (f!=null) {
+                dataFieldCache.put(cls,f);
+                missingData.remove(cls);
+            } else missingData.put(cls,System.nanoTime()+RETRY_NS);
             return f;
         }
 
@@ -476,7 +502,7 @@ final class SceneMedia {
         }
 
         boolean hasSession(Object page) {
-            return page!=null && (pageFields(page).sessionField!=null || looksLikeDataModel(page.getClass()));
+            return page!=null && (pageFields(page).sessionField!=null || isDirectData(page.getClass()));
         }
 
         String readTitle(Object page) throws ReflectiveOperationException {
@@ -493,14 +519,14 @@ final class SceneMedia {
         Object readSession(Object page) throws IllegalAccessException {
             Field f=pageFields(page).sessionField;
             if (f!=null) return f.get(page);
-            return looksLikeDataModel(page.getClass()) ? page : null;
+            return isDirectData(page.getClass()) ? page : null;
         }
 
         Object readDataModel(Object session) throws IllegalAccessException {
             if (session==null) return null;
             Field f=dataField(session);
             if (f!=null) return f.get(session);
-            return looksLikeDataModel(session.getClass()) ? session : null;
+            return isDirectData(session.getClass()) ? session : null;
         }
 
         MediaSession.Token readToken(Object source) throws ReflectiveOperationException {
@@ -522,7 +548,7 @@ final class SceneMedia {
                     Object val=sessionPackageGetter.invoke(session);
                     if (val instanceof String s && !s.isEmpty()) return s;
                 } else {
-                    Method mg=PixelReflect.optionalMethod(session.getClass(),"getPackageName");
+                    Method mg=sourceFields(session.getClass()).packageGetter;
                     if (mg!=null && String.class.isAssignableFrom(mg.getReturnType())) {
                         Object val=mg.invoke(session);
                         if (val instanceof String s && !s.isEmpty()) return s;
@@ -564,9 +590,13 @@ final class SceneMedia {
             if (loadedIcon!=null && !loadedIcon.isInstance(icon)) return null;
             try {
                 Class<?> cls=icon.getClass();
-                Field df=PixelReflect.optionalField(cls,"drawable");
-                Method dg=df==null ? PixelReflect.optionalMethod(cls,"getDrawable") : null;
-                Object d=df!=null ? df.get(icon) : dg!=null ? dg.invoke(icon) : null;
+                java.lang.reflect.AccessibleObject reader=iconReaders.get(cls);
+                if (reader==null && !iconReaders.containsKey(cls)) {
+                    reader=PixelReflect.optionalField(cls,"drawable");
+                    if (reader==null) reader=PixelReflect.optionalMethod(cls,"getDrawable");
+                    iconReaders.put(cls,reader);
+                }
+                Object d=reader instanceof Field f ? f.get(icon) : reader instanceof Method m ? m.invoke(icon) : null;
                 if (d instanceof BitmapDrawable bd) {
                     Bitmap b=bd.getBitmap();
                     if (b!=null && !b.isRecycled() && b.getWidth()<=4096 && b.getHeight()<=4096) return b;
@@ -628,6 +658,17 @@ final class SceneMedia {
         Class<?> dataModel=optionalClass(loader,"com.android.systemui.media.remedia.data.model.MediaDataModel");
         Class<?> loadedIcon=optionalClass(loader,"com.android.systemui.common.shared.model.Icon$Loaded");
         cardAccess=new CardAccess(cardModel,sessionModel,dataModel,loadedIcon);
+        visibleFunction=locationOnly() ? PixelReflect.optionalField(vm,"isVisible") : null;
+        Class<?> reference=visibleFunction==null ? null : optionalClass(loader,"kotlin.jvm.internal.CallableReference");
+        receiver=reference==null ? null : PixelReflect.optionalField(reference,"receiver");
+        Class<?> keyed=optionalClass(loader,vm.getName()+"$toCardViewModel$1");
+        indexedType=keyed!=null && PixelReflect.optionalField(keyed,"$sessionKey")!=null ? keyed : null;
+        SceneCardData indexed=null;
+        if (indexedType!=null && dataModel!=null) {
+            try { indexed=new SceneCardData(vm,indexedType,dataModel); }
+            catch (ReflectiveOperationException unavailable) { warn(unavailable); }
+        }
+        indexedCard=indexed;
 
         Class<?> modifier=loader.loadClass("androidx.compose.ui.Modifier");
         Class<?> composer=loader.loadClass("androidx.compose.runtime.Composer");
@@ -641,6 +682,7 @@ final class SceneMedia {
                 if (route!=null) routes.add(route);
             }
         }
+        if (locationOnly() && routes.isEmpty()) throw new NoSuchMethodException("Media location");
         carousels=SceneRoute.Carousel.resolveCarousels(mediaKt,vm,behaviorType,modifier,composer);
         if (carousels.isEmpty()) throw new NoSuchMethodException("CardCarousel");
         Class<?> coords=loader.loadClass(LAYOUT+"LayoutCoordinates");
@@ -676,6 +718,24 @@ final class SceneMedia {
         catch (Throwable unavailable) { Xp.w("[HMC-Pixel] Native media layer unavailable"); }
     }
 
+    boolean locationOnly() { return behavior==null && behaviorGetter==null; }
+
+    // Reuse the host's Compose coordinate methods. A shortcut can change sides
+    // after rotation or a locale change without being recomposed.
+    Object observeShortcut(Object modifier,Object callback) throws ReflectiveOperationException {
+        return attachPositioned(modifier,callback);
+    }
+
+    float shortcutCenter(Object coordinates) {
+        try {
+            Object rect=callBounds(coordinates,false);
+            float a=left.getFloat(rect), b=right.getFloat(rect);
+            return b>a ? (a+b)/2 : Float.NaN;
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            return Float.NaN;
+        }
+    }
+
     private Object readBehavior(Object owner) throws ReflectiveOperationException {
         if (owner==null) return null;
         if (behavior!=null) return behavior.get(owner);
@@ -691,7 +751,7 @@ final class SceneMedia {
             return b;
         }
         lastVisValue=val==null ? "null" : val.getClass().getSimpleName();
-        return true;
+        return false;
     }
 
     private Object callBounds(Object node, boolean clipped) throws ReflectiveOperationException {
@@ -777,7 +837,17 @@ final class SceneMedia {
             Object source=args.get(route.modifierIndex);
             if (source==null) return null;
             Object vmArg=args.get(route.vmIndex);
-            if (model.get()!=vmArg) model=new WeakReference<>(vmArg);
+            if (model.get()!=vmArg) {
+                model=new WeakReference<>(vmArg);
+                if (receiver!=null && vmArg!=null) {
+                    Object fn=visibleFunction.get(vmArg);
+                    Object target=receiver.getDeclaringClass().isInstance(fn) ? receiver.get(fn) : null;
+                    if (keyguardViewModel!=null && keyguardViewModel.isInstance(target)) {
+                        owner=new WeakReference<>(target);
+                        show(readOwnerVisible(target));
+                    } else owner.clear();
+                }
+            }
             Object result=observed.get();
             if (source==result) return null;
             // A restart lambda can pass our existing modifier back to the hook.
@@ -815,7 +885,17 @@ final class SceneMedia {
         Slot slot=find(key);
         if (slot==null) {
             slot=new Slot(key);
-            if (slots.size()==4) slots.remove(0).reset();
+            if (slots.size()==4) {
+                // A fresh behavior can be created even if Compose skips the inner
+                // carousel. Discard unused routes before a live attached binding.
+                int evict=0;
+                for (int i=0;i<slots.size();i++) {
+                    Slot candidate=slots.get(i);
+                    if (candidate.model.get()==null || candidate.otherSurface) { evict=i; break; }
+                    if (candidate!=currentSlot && slots.get(evict)==currentSlot) evict=i;
+                }
+                slots.remove(evict).reset();
+            }
             slots.add(slot);
         }
         return slot;
@@ -824,6 +904,15 @@ final class SceneMedia {
     void visibility(Object owner,boolean show) {
         try {
             visibilityCalls++;
+            if (locationOnly()) {
+                // Newer SystemUI constructs the behavior inside LockscreenElement.
+                // Visibility alone must never authorize a QS or shade composition.
+                for (int i=0;i<slots.size();i++) {
+                    Slot slot=slots.get(i);
+                    if (slot.owner.get()==owner && slot.located && !slot.otherSurface) slot.show(show);
+                }
+                return;
+            }
             Object key=readBehavior(owner);
             if (key==null) return;
             Slot slot=register(key);
@@ -963,7 +1052,9 @@ final class SceneMedia {
     }
 
     String diagnostics() {
-        return "routes="+installedRoutes+" visibleCalls="+visibilityCalls+" media="+locationCalls
+        return "routes="+installedRoutes+" routeKey="+(locationOnly()?"location":"owner")
+                +" carouselArgs="+carousels.get(0).method.getParameterCount()+" cardData="+(indexedCard!=null?"instance":indexedType!=null?"instance-unresolved":"session")
+                +" visibleCalls="+visibilityCalls+" media="+locationCalls
                 +" lock="+lockCalls+" carousel="+carouselCalls+" matched="+boundCalls
                 +" layer="+(layer==null ? "absent" : canMove() ? "ready" :
                 binding()!=null && binding().failed ? "failed" : "idle")+" shift="+applied()
@@ -975,7 +1066,9 @@ final class SceneMedia {
         if ((i<0 || i>=pages.size()) && pages.size()>1) {
             for (int n=0;n<pages.size();n++) {
                 Object item=pages.get(n);
-                if (!cardAccess.isMarked(item)) continue;
+                if (indexedCard!=null && indexedCard.title.getDeclaringClass().isInstance(item)) {
+                    if (indexedCard.marked==null || !indexedCard.marked.getBoolean(item)) continue;
+                } else if (!cardAccess.isMarked(item)) continue;
                 if (active!=-1) return -1;
                 active=n;
             }
@@ -1055,12 +1148,33 @@ final class SceneMedia {
         current=page(pages,idx);
         if (current<0) return false;
         Object page=pages.get(current);
-        if (page==null || !cardAccess.hasSession(page)) return false;
-        String text=cardAccess.readTitle(page);
-        Object item=cardAccess.readSession(page);
-        Object source=cardAccess.readDataModel(item);
-        selected=cardAccess.readToken(source);
-        pkg=cardAccess.readPackage(source,item);
+        if (page==null) return false;
+        return readIdentity(vm,page);
+    }
+
+    private boolean readIdentity(Object vm,Object page) throws ReflectiveOperationException {
+        selected=null;
+        label=pkg="";
+        art=null;
+        String text;
+        Object source;
+        if (indexedType!=null && indexedType.isInstance(page)) {
+            if (indexedCard==null) { reason="indexed-adapter-missing"; return false; }
+            reason="indexed-session-missing";
+            source=indexedCard.source(vm,page);
+            if (source==null) return false;
+            text=(String)indexedCard.title.get(page);
+            selected=(MediaSession.Token)indexedCard.token.get(source);
+            String name=indexedCard.packageName(page,source);
+            pkg=name==null ? "" : name;
+        } else {
+            if (!cardAccess.hasSession(page)) return false;
+            text=cardAccess.readTitle(page);
+            Object item=cardAccess.readSession(page);
+            source=cardAccess.readDataModel(item);
+            selected=cardAccess.readToken(source);
+            pkg=cardAccess.readPackage(source,item);
+        }
         label=text==null ? "" : text;
         art=cardAccess.readArtwork(source,page);
         reason="no-identity";

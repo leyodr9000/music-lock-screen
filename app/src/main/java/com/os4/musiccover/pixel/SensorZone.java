@@ -44,8 +44,11 @@ final class SensorZone {
     }
 
     boolean hit(float px,float py) {
-        if (radius<=0 || px<left || px>=right || py<top || py>=bottom) return false;
+        return px>=left && px<right && py>=top && py<bottom && contains(px,py,x,y,radius);
+    }
+
+    static boolean contains(float px,float py,int x,int y,int radius) {
         float dx=px-x,dy=py-y;
-        return dx*dx+dy*dy<=radius*radius;
+        return radius>0 && dx*dx+dy*dy<=radius*radius;
     }
 }
