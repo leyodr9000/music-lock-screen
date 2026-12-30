@@ -2,7 +2,7 @@
 
 # 音乐锁屏 · Music Lock Screen
 
-[反馈问题](https://github.com/leyodr9000/music-lock-screen/issues) · [锁屏效果](#锁屏效果) · [设备支持](#设备支持) · [诊断说明](#诊断与隐私) · [贡献者](#贡献者)
+[反馈问题](https://github.com/leyodr9000/music-lock-screen/issues) · [锁屏效果](#锁屏效果) · [设备支持](#设备支持) · [诊断说明](#诊断与隐私) · [本分支贡献者](#本分支贡献者)
 
 **为 Pixel 和类原生 Android 设计的 LSPosed 模块。** 轻点锁屏上的专辑封面，就能在大封面和滚动歌词之间切换。时钟和播放控件随封面换色，系统原有的播放按钮和手势照常可用。
 
@@ -159,29 +159,12 @@ RC.37 起，原生 Pixel 的过渡记录包含 `scene`。如果人脸识别通�
 
 Windows 使用 `gradlew.bat`。APK 位于 `app/build/outputs/apk/debug/`。更多适配与发布说明见 [MD3E.md](MD3E.md)。
 
-## 贡献者
+## 本分支贡献者
 
 | 贡献者 | 主要贡献 |
 | --- | --- |
 | <a href="https://github.com/leyodr9000"><img src="https://avatars.githubusercontent.com/u/231487410?v=4&amp;s=64" width="32" height="32" alt="@leyodr9000" title="leyodr9000"></a> [leyodr9000](https://github.com/leyodr9000) | 音乐锁屏维护、Pixel 和类原生系统适配 |
 | <a href="https://github.com/bqj6666"><img src="https://avatars.githubusercontent.com/u/104493813?v=4&amp;s=64" width="32" height="32" alt="@bqj6666" title="bqj6666"></a> [bqj6666](https://github.com/bqj6666) | [uwuAOSP 锁屏适配与 SystemUI 检查工具改进](https://github.com/leyodr9000/music-lock-screen/pull/1) |
-| <a href="https://github.com/zyl6932"><img src="https://avatars.githubusercontent.com/u/161262739?v=4&amp;s=64" width="32" height="32" alt="@zyl6932" title="zyl6932"></a> [zyl6932](https://github.com/zyl6932) | 上游项目 [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 作者 |
-
-感谢参与上游和本项目开发的其他贡献者。
-
-<a href="https://github.com/TakeKazeX"><img src="https://avatars.githubusercontent.com/u/22057194?v=4&amp;s=64" width="32" height="32" alt="@TakeKazeX" title="TakeKazeX"></a>
-<a href="https://github.com/AritxOnly"><img src="https://avatars.githubusercontent.com/u/139556367?v=4&amp;s=64" width="32" height="32" alt="@AritxOnly" title="AritxOnly"></a>
-<a href="https://github.com/claude"><img src="https://avatars.githubusercontent.com/u/81847?v=4&amp;s=64" width="32" height="32" alt="@claude" title="claude"></a>
-<a href="https://github.com/Leaf-tk"><img src="https://avatars.githubusercontent.com/u/180035439?v=4&amp;s=64" width="32" height="32" alt="@Leaf-tk" title="Leaf-tk"></a>
-<a href="https://github.com/hosizoraru"><img src="https://avatars.githubusercontent.com/u/63982994?v=4&amp;s=64" width="32" height="32" alt="@hosizoraru" title="hosizoraru"></a>
-<a href="https://github.com/TIMENEXSakura"><img src="https://avatars.githubusercontent.com/u/187074788?v=4&amp;s=64" width="32" height="32" alt="@TIMENEXSakura" title="TIMENEXSakura"></a>
-<a href="https://github.com/DaguDuiyuan"><img src="https://avatars.githubusercontent.com/u/19969616?v=4&amp;s=64" width="32" height="32" alt="@DaguDuiyuan" title="DaguDuiyuan"></a>
-<a href="https://github.com/KotoriInSky"><img src="https://avatars.githubusercontent.com/u/59511589?v=4&amp;s=64" width="32" height="32" alt="@KotoriInSky" title="KotoriInSky"></a>
-<a href="https://github.com/Amadeusssssss"><img src="https://avatars.githubusercontent.com/u/45653884?v=4&amp;s=64" width="32" height="32" alt="@Amadeusssssss" title="Amadeusssssss"></a>
-<a href="https://github.com/Higanoneko"><img src="https://avatars.githubusercontent.com/u/50688679?v=4&amp;s=64" width="32" height="32" alt="@Higanoneko" title="Higanoneko"></a>
-<a href="https://github.com/OyUvaa"><img src="https://avatars.githubusercontent.com/u/334864729?v=4&amp;s=64" width="32" height="32" alt="@OyUvaa" title="OyUvaa"></a>
-
-[查看 GitHub 贡献统计](https://github.com/leyodr9000/music-lock-screen/graphs/contributors) · [查看完整提交历史](https://github.com/leyodr9000/music-lock-screen/commits/main/)
 
 ## 许可与致谢
 
